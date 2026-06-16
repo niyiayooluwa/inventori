@@ -22,7 +22,7 @@ migrate_working_dir/
 # VS Code which you may wish to be included in version control, so this line
 # is commented out by default.
 #.vscode/
-
+system_architecture.md ui_implementation_plan.md desription.md implementation_plan.md Agbo_s_Proposal_.md
 # Flutter/Dart/Pub related
 **/doc/api/
 **/ios/Flutter/.last_build_id
