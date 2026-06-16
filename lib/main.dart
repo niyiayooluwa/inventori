@@ -21,11 +21,11 @@ import 'package:inventori/core/utils/background_tasks.dart';
 
 /// The main entry point of the application.
 ///
-/// Asynchronous execution allows for critical pre-flight checks and service 
+/// Asynchronous execution allows for critical pre-flight checks and service
 /// initializations before the first frame is rendered.
 ///
 /// Returns: A [Future] representing the completion of app startup.
-/// 
+///
 /// NOTE: Any heavy synchronous work here will delay the splash screen rendering.
 Future<void> main() async {
   // Ensure the Flutter framework is fully attached to the host platform.
@@ -72,7 +72,10 @@ class MainApp extends ConsumerWidget {
     return ShadApp.router(
       title: 'Inventori',
       // Apply the Shadcn UI theme using a violet color scheme.
-      theme: ShadThemeData(colorScheme: const ShadVioletColorScheme.light()),
+      theme: ShadThemeData(
+        colorScheme: const ShadZincColorScheme.light(),
+        radius: BorderRadius.circular(8),
+      ),
       routerConfig: router,
     );
   }
