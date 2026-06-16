@@ -22,7 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:inventori/presentation/providers/app_providers.dart';
 import 'package:inventori/data/models/sale_model.dart';
-import 'package:inventori/presentation/widgets/sale_details_dialog.dart';
+import 'package:inventori/presentation/widgets/dialogs/sale_details_modal.dart';
 
 /// A screen widget that displays the transaction history for a specific date.
 /// 

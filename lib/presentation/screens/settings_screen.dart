@@ -19,8 +19,8 @@
 ///   - [ResetPinDialog]: Dialog for resetting user PINs.
 /// {@endtemplate}
 import 'package:flutter/material.dart';
-import 'package:inventori/presentation/widgets/add_attendant_dialog.dart';
-import 'package:inventori/presentation/widgets/reset_pin_dialog.dart';
+import 'package:inventori/presentation/widgets/dialogs/add_attendant_modal.dart';
+import 'package:inventori/presentation/widgets/dialogs/reset_pin_modal.dart';
 
 /// A screen widget that provides access to application settings.
 /// 

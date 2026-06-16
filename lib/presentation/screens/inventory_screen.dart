@@ -23,8 +23,8 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:inventori/presentation/providers/app_providers.dart';
 import 'package:inventori/data/models/product_model.dart';
-import 'package:inventori/presentation/widgets/add_product_dialog.dart';
-import 'package:inventori/presentation/widgets/add_stock_dialog.dart';
+import 'package:inventori/presentation/widgets/dialogs/add_product_modal.dart';
+import 'package:inventori/presentation/widgets/dialogs/add_stock_modal.dart';
 
 /// A screen widget that manages the product inventory.
 /// 
