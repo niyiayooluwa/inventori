@@ -1,25 +1,18 @@
-/// {@template login_screen_file}
-/// Provides the login screen where users authenticate to access the app.
+/// {@template login_screen}
+/// The login screen where users authenticate with their PIN.
 ///
 /// Layer: **Presentation**
 ///
-/// This file contains the [LoginScreen] widget. It fetches a list of active
-/// users, allows the user to select their profile from a dropdown, and
-/// captures their PIN using a custom [NumericKeypad].
+/// This screen displays a list of active users, allows selection via dropdown,
+/// and captures PIN entry using a custom numeric keypad. It delegates
+/// authentication to [authUseCasesProvider] and updates the global auth state
+/// via [authProvider] on success.
 ///
-/// Responsibilities:
-///   - Load and display available (active) users.
-///   - Capture PIN input visually via secure dots.
-///   - Delegate authentication to `authUseCasesProvider`.
-///   - Update global auth state via `authProvider` upon successful login.
-///
-/// Relationships:
-///   - Uses [NumericKeypad] for PIN entry.
-///   - Reads [userRepositoryProvider] to fetch the user list.
-///   - Reads [authUseCasesProvider] to verify credentials.
-///   - Mutates [authProvider] to trigger router redirects on success.
+/// Uses hooks for local state management.
 /// {@endtemplate}
 import 'package:flutter/material.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:inventori/presentation/providers/app_providers.dart';
@@ -27,225 +20,161 @@ import 'package:inventori/presentation/providers/auth_provider.dart';
 import 'package:inventori/data/models/user_model.dart';
 import 'package:inventori/presentation/widgets/numeric_keypad.dart';
 
-/// {@template login_screen}
-/// A screen widget that handles user login.
+/// The login screen widget.
 ///
-/// Pattern: **ConsumerStatefulWidget**
-///
-/// This screen manages local state for the user selection and the currently
-/// entered PIN string. It extends [ConsumerStatefulWidget] to interact with
-/// Riverpod for data fetching and authentication logic.
-///
-/// What it manages:
-///   - Local string state for the typed PIN.
-///   - Local list of active [UserModel]s.
-///   - The currently selected [UserModel].
-///
-/// What it does NOT do:
-///   - It does not directly navigate to the dashboard. Instead, it updates
-///     the global `authProvider`, and the GoRouter's global redirect logic
-///     detects the auth state change and performs the navigation automatically.
-///
-/// Gotchas:
-///   - The PIN visually limits to 4 dots, but the underlying string allows up
-///     to 8 characters to support longer PINs if configured. However, the visual
-///     dots will not exceed 4 in the UI.
-/// {@endtemplate}
-class LoginScreen extends ConsumerStatefulWidget {
-  /// Creates a [LoginScreen].
-  ///
-  /// Parameters:
-  ///   [key] - Optional widget key.
+/// Uses hooks to manage local state for user selection and PIN entry.
+class LoginScreen extends HookConsumerWidget {
   const LoginScreen({super.key});
 
   @override
-  ConsumerState<LoginScreen> createState() => _LoginScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    // --- Local State using hooks ---
+    final selectedUser = useState<UserModel?>(null);
+    final pin = useState<String>('');
+    final users = useState<List<UserModel>>([]);
+    final isLoading = useState<bool>(true);
 
-class _LoginScreenState extends ConsumerState<LoginScreen> {
-  /// The currently selected user from the dropdown.
-  UserModel? _selectedUser;
-  
-  /// The current PIN entered by the user, stored as a plain string.
-  String _pin = '';
-  
-  /// The list of active users loaded from the database.
-  List<UserModel> _users = [];
+    // --- Side effect: Load users on mount ---
+    useEffect(() {
+      final future = ref.read(userRepositoryProvider).getActiveUsers();
+      future.then((result) {
+        if (users.value.isEmpty) {
+          users.value = result;
+          if (result.isNotEmpty) selectedUser.value = result.first;
+        }
+        isLoading.value = false;
+      });
+      return null; // No cleanup needed
+    }, const []);
 
-  /// Initializes the screen and fetches the user list.
-  ///
-  /// Returns: void.
-  ///
-  /// Throws: Nothing.
-  @override
-  void initState() {
-    super.initState();
-    // Fetch available users as soon as the screen mounts.
-    _loadUsers();
-  }
+    // --- Helpers ---
+    const maxPinLength = 6;
 
-  /// Fetches active users and populates the dropdown.
-  ///
-  /// Updates the local `_users` list. If the list is not empty, defaults
-  /// `_selectedUser` to the first user.
-  ///
-  /// Returns: void (Future).
-  ///
-  /// Throws: May throw if the repository call fails (unhandled).
-  void _loadUsers() async {
-    final users = await ref.read(userRepositoryProvider).getActiveUsers();
-    
-    // Safety check in case the widget unmounted during the async fetch.
-    if (!mounted) return;
-
-    setState(() {
-      _users = users;
-      // Pre-select the first user for convenience.
-      if (users.isNotEmpty) _selectedUser = users.first;
-    });
-  }
-
-  /// Handles numeric key presses from the custom keypad.
-  ///
-  /// Appends the pressed [key] to the current `_pin` string, up to a maximum
-  /// of 8 characters.
-  ///
-  /// Parameters:
-  ///   [key] - The string representation of the tapped digit (e.g., '1').
-  ///
-  /// Returns: void.
-  ///
-  /// NOTE: Max length is hardcoded to 8 here, even though standard PINs are 4.
-  void _onKeyPressed(String key) {
-    // Prevent the PIN from growing unbounded.
-    if (_pin.length < 8) {
-      setState(() => _pin += key);
-    }
-  }
-
-  /// Handles the backspace key press from the custom keypad.
-  ///
-  /// Removes the last character from the `_pin` string if it is not empty.
-  ///
-  /// Returns: void.
-  void _onBackspace() {
-    if (_pin.isNotEmpty) {
-      setState(() => _pin = _pin.substring(0, _pin.length - 1));
-    }
-  }
-
-  /// Submits the selected user and entered PIN for authentication.
-  ///
-  /// Verifies credentials against the domain usecase. On success, updates
-  /// the global auth state. On failure, clears the PIN and shows an error.
-  ///
-  /// Returns: void (Future).
-  ///
-  /// Throws: Nothing directly; errors are caught/handled by the usecase
-  ///         returning null.
-  void _submit() async {
-    // Prevent submission if the form is incomplete.
-    if (_selectedUser == null || _pin.isEmpty) return;
-
-    final authUseCases = ref.read(authUseCasesProvider);
-    
-    // Attempt to authenticate against the database.
-    final user = await authUseCases.login(_selectedUser!.id!, _pin);
-
-    if (user != null) {
-      // Success! Update the global auth provider.
-      // NOTE: Navigation is handled automatically by GoRouter's redirect
-      //       listening to authProvider changes. We do not call context.go() here.
-      ref.read(authProvider.notifier).login(user);
-    } else {
-      // Failure! Clear the PIN so the user can try again immediately.
-      setState(() => _pin = '');
-      
-      if (mounted) {
-        ShadToaster.of(context).show(
-          const ShadToast.destructive(
-            title: Text('Error'),
-            description: Text('Incorrect PIN'),
-          ),
-        );
+    void onKeyPressed(String key) {
+      if (pin.value.length < maxPinLength) {
+        pin.value = pin.value + key;
       }
     }
-  }
 
-  /// Builds the login screen UI.
-  ///
-  /// Displays the app logo, user selection dropdown, secure PIN indicator dots,
-  /// and the custom numeric keypad.
-  ///
-  /// Parameters:
-  ///   [context] - The build context.
-  ///
-  /// Returns: A [Scaffold].
-  ///
-  /// Throws: Nothing.
-  @override
-  Widget build(BuildContext context) {
+    void onBackspace() {
+      if (pin.value.isNotEmpty) {
+        pin.value = pin.value.substring(0, pin.value.length - 1);
+      }
+    }
+
+    Future<void> submit() async {
+      if (selectedUser.value == null || pin.value.isEmpty) return;
+
+      final authUseCases = ref.read(authUseCasesProvider);
+      final user = await authUseCases.login(selectedUser.value!.id!, pin.value);
+
+      if (user != null) {
+        ref.read(authProvider.notifier).login(user);
+      } else {
+        pin.value = '';
+        if (context.mounted) {
+          ShadToaster.of(context).show(
+            const ShadToast.destructive(
+              title: Text('Error'),
+              description: Text('Incorrect PIN. Please try again.'),
+            ),
+          );
+        }
+      }
+    }
+
+    // --- Build ---
     return Scaffold(
       body: SafeArea(
         child: Center(
-          // SingleChildScrollView prevents overflow when the screen is small.
           child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(
-                  Icons.storefront,
-                  size: 80,
-                  color: Colors.deepPurple,
+                // App Logo / Icon
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: ShadTheme.of(context).colorScheme.primary,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Icon(
+                    Icons.storefront_rounded,
+                    size: 36,
+                    color: Colors.white,
+                  ),
                 ),
                 const SizedBox(height: 16),
-                const Text(
+
+                // App Name
+                Text(
                   'Inventori',
-                  style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold),
+                  style: ShadTheme.of(
+                    context,
+                  ).textTheme.h4.copyWith(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+
+                // Subtitle
+                Text(
+                  'Enter your PIN to access your store.',
+                  style: ShadTheme.of(context).textTheme.p.copyWith(
+                    color: ShadTheme.of(context).colorScheme.mutedForeground,
+                  ),
                 ),
                 const SizedBox(height: 40),
 
-                // Show a loader until the user list is populated.
-                if (_users.isEmpty)
-                  const CircularProgressIndicator()
-                else
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 40),
-                    child: ShadSelect<UserModel>(
-                      initialValue: _selectedUser,
-                      placeholder: const Text('Select User'),
-                      options: _users
-                          .map(
-                            (user) =>
-                                ShadOption(value: user, child: Text(user.name)),
-                          )
-                          .toList(),
-                      // When a new user is selected, clear the current PIN.
-                      onChanged: (user) => setState(() {
-                        _selectedUser = user;
-                        _pin = '';
-                      }),
-                      selectedOptionBuilder: (context, user) => Text(user.name),
+                // User Selector Dropdown
+                if (isLoading.value)
+                  const SpinKitRipple(color: Colors.white, size: 30)
+                else if (users.value.isEmpty)
+                  Text(
+                    'No users found. Please contact the store owner.',
+                    style: ShadTheme.of(context).textTheme.p.copyWith(
+                      color: ShadTheme.of(context).colorScheme.mutedForeground,
                     ),
+                  )
+                else
+                  ShadSelect<UserModel>(
+                    initialValue: selectedUser.value,
+                    placeholder: const Text('Select User'),
+                    options: users.value
+                        .map(
+                          (user) =>
+                              ShadOption(value: user, child: Text(user.name)),
+                        )
+                        .toList(),
+                    onChanged: (user) {
+                      selectedUser.value = user;
+                      pin.value = ''; // Clear PIN when user changes
+                    },
+                    selectedOptionBuilder: (context, user) => Text(user.name),
                   ),
 
-                const SizedBox(height: 30),
+                const SizedBox(height: 32),
 
-                // PIN Dots: Visually indicate how many digits have been typed.
-                // NOTE: This always renders 4 dots, regardless of _pin.length allowed above.
+                // PIN Dots
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
-                  children: List.generate(4, (index) {
+                  children: List.generate(maxPinLength, (index) {
+                    final isFilled = index < pin.value.length;
                     return Container(
                       margin: const EdgeInsets.symmetric(horizontal: 8),
                       width: 16,
                       height: 16,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        // Color the dot deeply if the user has typed a digit for this position.
-                        color: index < _pin.length
-                            ? Colors.deepPurple
-                            : Colors.grey.shade300,
+                        color: isFilled
+                            ? ShadTheme.of(context).colorScheme.primary
+                            : ShadTheme.of(context).colorScheme.muted,
+                        border: Border.all(
+                          color: isFilled
+                              ? ShadTheme.of(context).colorScheme.primary
+                              : ShadTheme.of(context).colorScheme.muted,
+                          width: 2,
+                        ),
                       ),
                     );
                   }),
@@ -253,11 +182,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                 const SizedBox(height: 40),
 
-                // Render the custom keypad and bind its callbacks.
+                // Numeric Keypad
                 NumericKeypad(
-                  onKeyPressed: _onKeyPressed,
-                  onBackspace: _onBackspace,
-                  onSubmit: _submit,
+                  onKeyPressed: onKeyPressed,
+                  onBackspace: onBackspace,
+                  onSubmit: submit,
+                ),
+
+                const SizedBox(height: 24),
+
+                // Help text
+                Text(
+                  'Forgot your PIN? Contact the store owner.',
+                  style: ShadTheme.of(context).textTheme.small.copyWith(
+                    color: ShadTheme.of(context).colorScheme.mutedForeground,
+                  ),
                 ),
               ],
             ),
