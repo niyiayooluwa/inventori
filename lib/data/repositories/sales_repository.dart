@@ -104,6 +104,24 @@ class SalesRepository {
     });
   }
 
+  /// Retrieves a list of sales recorded between two specific dates (inclusive).
+  ///
+  /// [param] startIsoString The start date string (e.g. `YYYY-MM-DD`).
+  /// [param] endIsoString The end date string (e.g. `YYYY-MM-DD`).
+  Future<List<SaleModel>> getSalesBetweenDates(String startIsoString, String endIsoString) async {
+    final db = await _dbHelper.database;
+    final List<Map<String, dynamic>> maps = await db.query(
+      'sales',
+      where: 'date(recorded_at) >= date(?) AND date(recorded_at) <= date(?)',
+      whereArgs: [startIsoString, endIsoString],
+      orderBy: 'recorded_at DESC',
+    );
+
+    return List.generate(maps.length, (i) {
+      return SaleModel.fromMap(maps[i]);
+    });
+  }
+
   /// Retrieves a list of line items associated with a specific sale.
   ///
   /// [param] saleId The integer ID of the parent sale header.

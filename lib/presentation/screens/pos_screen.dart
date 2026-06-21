@@ -1,288 +1,310 @@
-/// {@template pos_screen}
-/// The Point of Sale (POS) screen for processing customer transactions.
-/// 
-/// Layer: **Presentation** — this widget combines the product catalog with
-/// a shopping cart to facilitate checkout.
-///
-/// Responsibilities:
-///   - Display a grid of available products fetched from [productRepositoryProvider].
-///   - Allow users to add products to their cart, checking stock availability.
-///   - Display the current order (cart) and subtotal.
-///   - Process the checkout by delegating to [salesUseCasesProvider].
-///
-/// What it does NOT do:
-///   - It does not manage cart state directly; it uses [cartProvider].
-///   - It does not calculate the subtotal; [cartProvider] handles that.
-///   - It does not persist the sale itself; it delegates to the domain layer.
-///
-/// Related files:
-///   - [cartProvider]: Manages the state of the shopping cart.
-///   - [salesUseCasesProvider]: Handles the business logic for recording a sale.
-///   - [ProductModel]: The domain model representing products to sell.
-/// {@endtemplate}
 import 'package:flutter/material.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:go_router/go_router.dart';
 import 'package:inventori/presentation/providers/app_providers.dart';
-import 'package:inventori/presentation/providers/cart_provider.dart';
 import 'package:inventori/presentation/providers/auth_provider.dart';
 import 'package:inventori/data/models/product_model.dart';
+import 'package:inventori/data/models/sale_model.dart';
+import 'package:inventori/data/models/sale_line_item_model.dart';
 
-/// The Point of Sale (POS) screen for processing customer transactions.
-/// 
-/// This screen displays available products and allows the user to add them
-/// to a shopping cart. It manages the current order, calculates subtotals,
-/// and processes the final checkout.
-class PosScreen extends ConsumerStatefulWidget {
-  /// Creates a new [PosScreen] widget.
-  ///
-  /// The [key] parameter is optional and used to control how one widget
-  /// replaces another widget in the tree.
-  const PosScreen({super.key});
+class CartItem {
+  final ProductModel product;
+  double quantity;
 
-  /// Creates the mutable state for this widget at a given location in the tree.
-  /// 
-  /// Returns a [ConsumerState] that manages the state for [PosScreen].
-  @override
-  ConsumerState<PosScreen> createState() => _PosScreenState();
+  CartItem({required this.product, this.quantity = 1});
 }
 
-/// The state class for [PosScreen].
-/// 
-/// Manages the local list of products available for sale.
-/// Uses a [ConsumerState] to access Riverpod providers like the cart and auth.
-class _PosScreenState extends ConsumerState<PosScreen> {
-  /// The list of products fetched from the repository to display in the grid.
-  List<ProductModel> _products = [];
+class PosScreen extends HookConsumerWidget {
+  const PosScreen({super.key});
 
-  /// Called when this widget is inserted into the tree.
-  /// 
-  /// Triggers the initial loading of products.
   @override
-  void initState() {
-    super.initState();
-    _loadProducts();
-  }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
+    final textTheme = ShadTheme.of(context).textTheme;
 
-  /// Fetches active products and updates the state.
-  /// 
-  /// Returns: void. Side-effect: updates [_products] and calls [setState].
-  void _loadProducts() async {
-    // Fetch products from the data layer via the provider.
-    final products = await ref.read(productRepositoryProvider).getActiveProducts();
-    setState(() {
-      _products = products;
-    });
-  }
+    // Local cart state using hooks for immediate UI reactivity
+    final cart = useState<List<CartItem>>([]);
+    final isCheckingOut = useState<bool>(false);
 
-  /// Processes the current cart contents and records the sale.
-  /// 
-  /// Validates that the cart is not empty and a user is logged in. Then maps
-  /// the cart items to the format expected by the domain layer and calls
-  /// [salesUseCasesProvider] to record the sale.
-  /// 
-  /// Returns: void. Side-effect: clears the cart on success, shows a toast,
-  /// and reloads the products to reflect updated stock levels.
-  /// 
-  /// NOTE: This async method checks if the widget is [mounted] before
-  ///       interacting with the context (showing toasts) to prevent errors.
-  void _checkout() async {
-    final cart = ref.read(cartProvider);
-    // Early exit if there's nothing to checkout.
-    if (cart.isEmpty) return;
+    // Fetch Products from the database using riverpod
+    final productsAsync = ref.watch(productsFutureProvider);
+    final products = productsAsync.value ?? [];
 
-    final user = ref.read(authProvider).user;
-    // Early exit if the user session is somehow invalid during checkout.
-    if (user == null) return;
+    // Computed Cart Totals
+    final totalItems = cart.value.fold<double>(0, (sum, item) => sum + item.quantity);
+    final totalPrice = cart.value.fold<double>(0, (sum, item) => sum + (item.product.sellingPrice * item.quantity));
 
-    // Map the cart items into the dictionary structure expected by the use case.
-    final itemsToRecord = cart.map((c) => {
-      'product_id': c.product.id,
-      'quantity': c.quantity,
-    }).toList();
-
-    // Delegate the actual transactional work to the domain layer.
-    final success = await ref.read(salesUseCasesProvider).recordSale(
-      recordedBy: user.id!,
-      items: itemsToRecord,
-    );
-
-    // Ensure the widget is still in the tree before updating the UI.
-    if (mounted) {
-      if (success) {
-        // Show success feedback to the user.
+    void addToCart(ProductModel product) {
+      if (product.currentQty <= 0) {
         ShadToaster.of(context).show(
-          const ShadToast(description: Text('Sale completed successfully!')),
+          ShadToast.destructive(description: Text('${product.name} is out of stock')),
         );
-        // Clear the cart via the provider so the next customer starts fresh.
-        ref.read(cartProvider.notifier).clearCart();
-        // Refresh product stock levels to account for the items just sold.
-        _loadProducts(); 
+        return;
+      }
+
+      final existingIndex = cart.value.indexWhere((item) => item.product.id == product.id);
+      
+      if (existingIndex >= 0) {
+        // Prevent adding more than available stock
+        if (cart.value[existingIndex].quantity >= product.currentQty) {
+          ShadToaster.of(context).show(
+            const ShadToast.destructive(description: Text('Cannot add more than available stock')),
+          );
+          return;
+        }
+        
+        final updatedCart = List<CartItem>.from(cart.value);
+        updatedCart[existingIndex].quantity++;
+        cart.value = updatedCart;
       } else {
-        // Provide error feedback if the transaction failed (e.g., concurrent stock depletion).
-        ShadToaster.of(context).show(
-          const ShadToast.destructive(description: Text('Checkout failed. Stock may have changed.')),
+        cart.value = [...cart.value, CartItem(product: product)];
+      }
+
+      ShadToaster.of(context).show(
+        ShadToast(
+          description: Text('Added ${product.name} to cart'),
+          duration: const Duration(seconds: 1),
+        ),
+      );
+    }
+
+    void handleCheckout() async {
+      if (cart.value.isEmpty) {
+        ShadToaster.of(context).show(const ShadToast.destructive(description: Text('Cart is empty')));
+        return;
+      }
+
+      isCheckingOut.value = true;
+      try {
+        final auth = ref.read(authProvider);
+        final userId = auth.user?.id ?? 0;
+        
+        final totalCost = cart.value.fold<double>(0, (sum, item) => sum + (item.product.costPrice * item.quantity)).toInt();
+        
+        final saleModel = SaleModel(
+          recordedBy: userId,
+          totalAmount: totalPrice.toInt(),
+          totalCost: totalCost,
+          profit: totalPrice.toInt() - totalCost,
+          recordedAt: DateTime.now().toIso8601String(),
         );
+        
+        final salesRepo = ref.read(salesRepositoryProvider);
+        final saleId = await salesRepo.insertSale(saleModel, null);
+        
+        final productRepo = ref.read(productRepositoryProvider);
+        for (final item in cart.value) {
+          final lineItem = SaleLineItemModel(
+            saleId: saleId,
+            productId: item.product.id!,
+            productName: item.product.name,
+            quantitySold: item.quantity,
+            sellingPrice: item.product.sellingPrice,
+            costPrice: item.product.costPrice,
+            lineTotal: (item.product.sellingPrice * item.quantity).toInt(),
+          );
+          await salesRepo.insertSaleLineItem(lineItem, null);
+          
+          final newQty = item.product.currentQty - item.quantity;
+          final updatedProduct = item.product.copyWith(
+            currentQty: newQty,
+            updatedAt: DateTime.now().toIso8601String(),
+          );
+          await productRepo.updateProduct(updatedProduct);
+        }
+        
+        ref.invalidate(productsFutureProvider);
+        final todayIso = DateTime.now().toIso8601String().substring(0, 10);
+        ref.invalidate(salesFutureProvider(todayIso));
+        
+        if (context.mounted) {
+          cart.value = [];
+          ShadToaster.of(context).show(const ShadToast(description: Text('Checkout successful! Transaction recorded.')));
+          if (context.canPop()) {
+            context.pop();
+          }
+        }
+      } catch (e) {
+        if (context.mounted) {
+          ShadToaster.of(context).show(ShadToast.destructive(description: Text('Error during checkout: $e')));
+        }
+      } finally {
+        isCheckingOut.value = false;
       }
     }
-  }
-
-  /// Describes the part of the user interface represented by this widget.
-  /// 
-  /// Parameters:
-  ///   [context] - The build context for this widget.
-  /// 
-  /// Returns: A [Widget] representing the entire POS screen layout, split
-  ///          between a product grid and a cart sidebar.
-  @override
-  Widget build(BuildContext context) {
-    // Watch the cart state to reactively build the sidebar and subtotal.
-    final cart = ref.watch(cartProvider);
-    // Read the subtotal getter from the cart notifier.
-    final subtotal = ref.read(cartProvider.notifier).subtotal;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Point of Sale')),
-      body: Row(
-        children: [
-          // Left Side: Product Grid
-          Expanded(
-            flex: 2,
-            child: _products.isEmpty
-              ? const Center(child: Text('No products available.'))
-              : GridView.builder(
-                  padding: const EdgeInsets.all(16),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    childAspectRatio: 1.0,
-                    crossAxisSpacing: 16,
-                    mainAxisSpacing: 16,
-                  ),
-                  itemCount: _products.length,
-                  itemBuilder: (context, index) {
-                    final p = _products[index];
-                    return GestureDetector(
-                      onTap: () {
-                        // Prevent adding out-of-stock items to the cart.
-                        if (p.currentQty > 0) {
-                          ref.read(cartProvider.notifier).addItem(p);
-                        } else {
-                          // Show an error toast if the user taps an out-of-stock product.
-                          ShadToaster.of(context).show(
-                            ShadToast.destructive(description: Text('${p.name} is out of stock')),
-                          );
-                        }
-                      },
-                      child: ShadCard(
-                        padding: const EdgeInsets.all(8),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(p.name, style: const TextStyle(fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-                            const SizedBox(height: 8),
-                            // Selling price is stored in kobo, divide by 100 for display.
-                            Text('₦${p.sellingPrice / 100}'),
-                            const SizedBox(height: 4),
-                            // Render stock quantity dynamically colored (green for in-stock, red for out-of-stock).
-                            Text('${p.currentQty} ${p.unit} left', style: TextStyle(color: p.currentQty > 0 ? Colors.green : Colors.red, fontSize: 12)),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
+      backgroundColor: Colors.grey[50], // Mimicking zinc-50
+      appBar: AppBar(
+        backgroundColor: colorScheme.background,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        automaticallyImplyLeading: false,
+        title: Text('Point of Sale', style: textTheme.h4.copyWith(fontWeight: FontWeight.bold)),
+        actions: [
+          IconButton(
+            icon: Icon(Icons.close, color: colorScheme.mutedForeground),
+            onPressed: () {
+                if (context.canPop()) {
+                  context.pop();
+                }
+            },
+            tooltip: 'Cancel Sale',
+            splashRadius: 24,
           ),
-          
-          // Right Side: Cart Sidebar
+          const SizedBox(width: 8),
+        ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(color: colorScheme.border, height: 1),
+        ),
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: Text(
+              'TAP PRODUCTS TO ADD',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: colorScheme.mutedForeground,
+                letterSpacing: 1.2,
+              ),
+            ),
+          ),
+          Expanded(
+            child: productsAsync.isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : products.isEmpty
+                  ? Center(child: Text('No products available.', style: TextStyle(color: colorScheme.mutedForeground)))
+                  : GridView.builder(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: 1.1, // Adapts to fit text comfortably
+              ),
+              itemCount: products.length,
+              itemBuilder: (context, index) {
+                final product = products[index];
+                final isLowStock = product.currentQty <= product.lowStockThreshold;
+                
+                return InkWell(
+                  onTap: () => addToCart(product),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: colorScheme.background,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: colorScheme.border),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.02),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          product.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14, height: 1.2),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '${product.currentQty.toStringAsFixed(product.currentQty.truncateToDouble() == product.currentQty ? 0 : 1)} in stock',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: isLowStock ? colorScheme.destructive : Colors.teal[600],
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '₦${product.sellingPrice}',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+
+          // Bottom Checkout Bar
           Container(
-            width: 350,
+            padding: const EdgeInsets.all(20).copyWith(bottom: 32), // Extra padding for safe area
             decoration: BoxDecoration(
-              border: Border(left: BorderSide(color: Colors.grey.shade300)),
-              color: Colors.white,
+              color: colorScheme.background,
+              border: Border(top: BorderSide(color: colorScheme.border)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, -4),
+                ),
+              ],
             ),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  color: Colors.deepPurple.shade50,
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.shopping_cart),
-                      SizedBox(width: 8),
-                      Text('Current Order', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Current Order (${totalItems.toStringAsFixed(totalItems.truncateToDouble() == totalItems ? 0 : 1)})',
+                      style: TextStyle(fontWeight: FontWeight.w500, color: colorScheme.mutedForeground),
+                    ),
+                    Text(
+                      '₦${totalPrice.toStringAsFixed(0)}',
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.blue, // Using standard blue for call to action
+                      ),
+                    ),
+                  ],
                 ),
-                
-                Expanded(
-                  child: cart.isEmpty
-                    ? const Center(child: Text('Cart is empty'))
-                    : ListView.builder(
-                        itemCount: cart.length,
-                        itemBuilder: (context, index) {
-                          final item = cart[index];
-                          return ListTile(
-                            title: Text(item.product.name),
-                            // Selling price is stored in kobo, divide by 100 for display.
-                            subtitle: Text('₦${item.product.sellingPrice / 100} x ${item.quantity}'),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.remove_circle_outline),
-                                  onPressed: () {
-                                    // Decrement quantity. If it hits 0, the provider removes the item.
-                                    ref.read(cartProvider.notifier).updateQuantity(item.product.id!, item.quantity - 1);
-                                  },
-                                ),
-                                Text('${item.quantity}'),
-                                IconButton(
-                                  icon: const Icon(Icons.add_circle_outline),
-                                  onPressed: () {
-                                    // Increment quantity by re-adding the product to the cart.
-                                    ref.read(cartProvider.notifier).addItem(item.product);
-                                  },
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                ),
-                
-                // Checkout Section
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    boxShadow: [
-                      BoxShadow(color: Colors.grey.shade200, blurRadius: 10, offset: const Offset(0, -5))
-                    ]
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Subtotal', style: TextStyle(fontSize: 18)),
-                          // Subtotal is in kobo, divide by 100.
-                          Text('₦${subtotal / 100}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      ShadButton(
-                        // Disable the checkout button entirely if the cart is empty.
-                        onPressed: cart.isEmpty ? null : _checkout,
-                        child: const Text('CHECKOUT', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                      ),
-                    ],
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  height: 56,
+                  child: ElevatedButton(
+                    onPressed: isCheckingOut.value || cart.value.isEmpty ? null : handleCheckout,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.blue[600],
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: colorScheme.muted,
+                      disabledForegroundColor: colorScheme.mutedForeground,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: isCheckingOut.value
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                          )
+                        : const Text(
+                            'Charge Customer',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
                   ),
                 ),
               ],
             ),
-          )
+          ),
         ],
       ),
     );

@@ -40,7 +40,7 @@ class AuthUseCases {
   /// Returns: A plaintext 8-character string consisting of uppercase letters
   /// and digits.
   String _generateRecoveryCode() {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXY3456789';
     final rnd = Random();
     return String.fromCharCodes(Iterable.generate(
         8, (_) => chars.codeUnitAt(rnd.nextInt(chars.length))));

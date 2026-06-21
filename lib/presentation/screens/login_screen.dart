@@ -1,58 +1,45 @@
-/// {@template login_screen}
-/// The login screen where users authenticate with their PIN.
-///
-/// Layer: **Presentation**
-///
-/// This screen displays a list of active users, allows selection via dropdown,
-/// and captures PIN entry using a custom numeric keypad. It delegates
-/// authentication to [authUseCasesProvider] and updates the global auth state
-/// via [authProvider] on success.
-///
-/// Uses hooks for local state management.
-/// {@endtemplate}
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
-import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:go_router/go_router.dart';
+import 'package:inventori/router/route_constants.dart';
 import 'package:inventori/presentation/providers/app_providers.dart';
-import 'package:inventori/presentation/providers/auth_provider.dart';
 import 'package:inventori/data/models/user_model.dart';
-import 'package:inventori/presentation/widgets/numeric_keypad.dart';
+import 'package:inventori/presentation/providers/auth_provider.dart';
+import 'package:inventori/presentation/widgets/app_dialogs.dart';
 
-/// The login screen widget.
-///
-/// Uses hooks to manage local state for user selection and PIN entry.
 class LoginScreen extends HookConsumerWidget {
   const LoginScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // --- Local State using hooks ---
-    final selectedUser = useState<UserModel?>(null);
+    final colorScheme = ShadTheme.of(context).colorScheme;
+    final textTheme = ShadTheme.of(context).textTheme;
+
+    // --- State Hooks ---
     final pin = useState<String>('');
-    final users = useState<List<UserModel>>([]);
-    final isLoading = useState<bool>(true);
+    final isLoading = useState<bool>(false);
+    final selectedUser = useState<UserModel?>(null);
 
-    // --- Side effect: Load users on mount ---
+    // Fetch users once when screen loads
+    final usersFuture = useMemoized(() => ref.read(userRepositoryProvider).getActiveUsers());
+    final usersSnapshot = useFuture(usersFuture);
+
+    // Auto-select the first user if the list loads and nothing is selected yet
     useEffect(() {
-      final future = ref.read(userRepositoryProvider).getActiveUsers();
-      future.then((result) {
-        if (users.value.isEmpty) {
-          users.value = result;
-          if (result.isNotEmpty) selectedUser.value = result.first;
-        }
-        isLoading.value = false;
-      });
-      return null; // No cleanup needed
-    }, const []);
+      if (usersSnapshot.hasData && usersSnapshot.data!.isNotEmpty && selectedUser.value == null) {
+        // Find the owner first, or just pick the first user
+        final owner = usersSnapshot.data!.where((u) => u.role == 'owner').firstOrNull;
+        selectedUser.value = owner ?? usersSnapshot.data!.first;
+      }
+      return null;
+    }, [usersSnapshot.data]);
 
-    // --- Helpers ---
-    const maxPinLength = 6;
-
-    void onKeyPressed(String key) {
-      if (pin.value.length < maxPinLength) {
-        pin.value = pin.value + key;
+    // --- Actions ---
+    void onKeypadPress(String value) {
+      if (pin.value.length < 4) {
+        pin.value += value;
       }
     }
 
@@ -62,147 +49,307 @@ class LoginScreen extends HookConsumerWidget {
       }
     }
 
-    Future<void> submit() async {
-      if (selectedUser.value == null || pin.value.isEmpty) return;
+    void onClear() {
+      pin.value = '';
+    }
 
-      final authUseCases = ref.read(authUseCasesProvider);
-      final user = await authUseCases.login(selectedUser.value!.id!, pin.value);
+    Future<void> submitLogin() async {
+      if (pin.value.length != 4) {
+        ShadToaster.of(context).show(
+          const ShadToast.destructive(description: Text('Please enter a 4-digit PIN.')),
+        );
+        return;
+      }
 
-      if (user != null) {
-        ref.read(authProvider.notifier).login(user);
-      } else {
-        pin.value = '';
-        if (context.mounted) {
-          ShadToaster.of(context).show(
-            const ShadToast.destructive(
-              title: Text('Error'),
-              description: Text('Incorrect PIN. Please try again.'),
-            ),
-          );
+      if (selectedUser.value == null) {
+        ShadToaster.of(context).show(
+          const ShadToast.destructive(description: Text('Please select a user.')),
+        );
+        return;
+      }
+
+      isLoading.value = true;
+      try {
+        final authUseCases = ref.read(authUseCasesProvider);
+        // Uses the atomic login transaction defined in your UI Spec
+        final user = await authUseCases.login(selectedUser.value!.id!, pin.value);
+        
+        if (user == null) {
+          throw Exception('Incorrect PIN');
         }
+
+        // Save session to global provider
+        ref.read(authProvider.notifier).setUser(user);
+        
+        // Let GoRouter handle the redirect naturally, or force it:
+        if (context.mounted) {
+          context.go(RouteConstants.dashboard);
+        }
+      } catch (e) {
+        pin.value = ''; // Clear PIN on failure
+        ShadToaster.of(context).show(
+          const ShadToast.destructive(description: Text('Incorrect PIN. Please try again.')),
+        );
+      } finally {
+        isLoading.value = false;
       }
     }
 
-    // --- Build ---
     return Scaffold(
+      backgroundColor: colorScheme.background,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // App Logo / Icon
-                Container(
-                  width: 72,
-                  height: 72,
-                  decoration: BoxDecoration(
-                    color: ShadTheme.of(context).colorScheme.primary,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: const Icon(
-                    Icons.storefront_rounded,
-                    size: 36,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // App Name
-                Text(
-                  'Inventori',
-                  style: ShadTheme.of(
-                    context,
-                  ).textTheme.h4.copyWith(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-
-                // Subtitle
-                Text(
-                  'Enter your PIN to access your store.',
-                  style: ShadTheme.of(context).textTheme.p.copyWith(
-                    color: ShadTheme.of(context).colorScheme.mutedForeground,
-                  ),
-                ),
-                const SizedBox(height: 40),
-
-                // User Selector Dropdown
-                if (isLoading.value)
-                  const SpinKitRipple(color: Colors.white, size: 30)
-                else if (users.value.isEmpty)
-                  Text(
-                    'No users found. Please contact the store owner.',
-                    style: ShadTheme.of(context).textTheme.p.copyWith(
-                      color: ShadTheme.of(context).colorScheme.mutedForeground,
-                    ),
-                  )
-                else
-                  ShadSelect<UserModel>(
-                    initialValue: selectedUser.value,
-                    placeholder: const Text('Select User'),
-                    options: users.value
-                        .map(
-                          (user) =>
-                              ShadOption(value: user, child: Text(user.name)),
-                        )
-                        .toList(),
-                    onChanged: (user) {
-                      selectedUser.value = user;
-                      pin.value = ''; // Clear PIN when user changes
-                    },
-                    selectedOptionBuilder: (context, user) => Text(user.name),
-                  ),
-
-                const SizedBox(height: 32),
-
-                // PIN Dots
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: List.generate(maxPinLength, (index) {
-                    final isFilled = index < pin.value.length;
-                    return Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 8),
-                      width: 16,
-                      height: 16,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: isFilled
-                            ? ShadTheme.of(context).colorScheme.primary
-                            : ShadTheme.of(context).colorScheme.muted,
-                        border: Border.all(
-                          color: isFilled
-                              ? ShadTheme.of(context).colorScheme.primary
-                              : ShadTheme.of(context).colorScheme.muted,
-                          width: 2,
+        child: usersSnapshot.connectionState == ConnectionState.waiting
+            ? const Center(child: CircularProgressIndicator())
+            : usersSnapshot.data?.isEmpty ?? true
+                ? _buildEmptyState(context, colorScheme)
+                : Column(
+                    children: [
+                      // Header
+                      Padding(
+                        padding: const EdgeInsets.only(top: 64.0, bottom: 24.0),
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                color: colorScheme.foreground,
+                                borderRadius: BorderRadius.circular(16),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: colorScheme.foreground.withOpacity(0.2),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: Icon(Icons.inventory_2_rounded, color: colorScheme.background, size: 28),
+                            ),
+                            const SizedBox(height: 16),
+                            Text('Welcome Back', style: textTheme.h3),
+                            const SizedBox(height: 4),
+                            Text('Enter your PIN to access POS', style: TextStyle(color: colorScheme.mutedForeground)),
+                          ],
                         ),
                       ),
-                    );
-                  }),
-                ),
 
-                const SizedBox(height: 40),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 32.0),
+                          child: Column(
+                            children: [
+                              // User Dropdown Selector
+                              ShadSelect<UserModel>(
+                                placeholder: const Text('Select User'),
+                                initialValue: selectedUser.value,
+                                onChanged: (val) => selectedUser.value = val,
+                                options: usersSnapshot.data!.map((u) {
+                                  return ShadOption(
+                                    value: u,
+                                    child: Text('${u.name} (${u.role.toUpperCase()})'),
+                                  );
+                                }).toList(),
+                                selectedOptionBuilder: (context, value) {
+                                  return Text('${value.name} (${value.role.toUpperCase()})', style: const TextStyle(fontWeight: FontWeight.w600));
+                                },
+                              ),
+                              const SizedBox(height: 32),
 
-                // Numeric Keypad
-                NumericKeypad(
-                  onKeyPressed: onKeyPressed,
-                  onBackspace: onBackspace,
-                  onSubmit: submit,
-                ),
+                              // PIN Dots Indicator
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: List.generate(4, (index) {
+                                  final isFilled = index < pin.value.length;
+                                  return Container(
+                                    margin: const EdgeInsets.symmetric(horizontal: 8),
+                                    width: 14,
+                                    height: 14,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: isFilled ? colorScheme.foreground : colorScheme.muted,
+                                    ),
+                                  );
+                                }),
+                              ),
+                              
+                              const Spacer(),
 
-                const SizedBox(height: 24),
+                              // Custom Numeric Keypad
+                              SizedBox(
+                                width: 280,
+                                child: Column(
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        _KeypadButton(text: '1', onPressed: () => onKeypadPress('1')),
+                                        _KeypadButton(text: '2', onPressed: () => onKeypadPress('2')),
+                                        _KeypadButton(text: '3', onPressed: () => onKeypadPress('3')),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        _KeypadButton(text: '4', onPressed: () => onKeypadPress('4')),
+                                        _KeypadButton(text: '5', onPressed: () => onKeypadPress('5')),
+                                        _KeypadButton(text: '6', onPressed: () => onKeypadPress('6')),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        _KeypadButton(text: '7', onPressed: () => onKeypadPress('7')),
+                                        _KeypadButton(text: '8', onPressed: () => onKeypadPress('8')),
+                                        _KeypadButton(text: '9', onPressed: () => onKeypadPress('9')),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        _KeypadButton(
+                                          text: 'CLEAR',
+                                          isAction: true,
+                                          onPressed: onClear,
+                                        ),
+                                        _KeypadButton(text: '0', onPressed: () => onKeypadPress('0')),
+                                        _KeypadButton(
+                                          icon: Icons.backspace_outlined,
+                                          isAction: true,
+                                          onPressed: onBackspace,
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 24),
 
-                // Help text
-                Text(
-                  'Forgot your PIN? Contact the store owner.',
-                  style: ShadTheme.of(context).textTheme.small.copyWith(
-                    color: ShadTheme.of(context).colorScheme.mutedForeground,
+                              // Submit Button
+                              ShadButton(
+                                width: double.infinity,
+                                size: ShadButtonSize.lg,
+                                onPressed: isLoading.value ? null : submitLogin,
+                                child: isLoading.value 
+                                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                                  : const Text('Login securely'),
+                              ),
+                              const SizedBox(height: 16),
+                              
+                              // Forgot PIN / Recovery
+                              TextButton(
+                                onPressed: () {
+                                  showDialog(
+                                    context: context,
+                                    builder: (context) => const ResetPinDialog(),
+                                  );
+                                },
+                                child: Text(
+                                  'Forgot PIN? Use Recovery Code',
+                                  style: TextStyle(
+                                    color: colorScheme.primary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              
+                              // Create New Account / Setup
+                              TextButton(
+                                onPressed: () {
+                                  context.go(RouteConstants.onboarding);
+                                },
+                                child: Text(
+                                  'Create New Setup Account',
+                                  style: TextStyle(
+                                    color: colorScheme.mutedForeground,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
+    );
+  }
+
+  // Shown if somehow a user reaches login but the DB has zero accounts
+  Widget _buildEmptyState(BuildContext context, ShadColorScheme colorScheme) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.warning_amber_rounded, size: 48, color: colorScheme.mutedForeground),
+          const SizedBox(height: 16),
+          Text('No Accounts Found', style: ShadTheme.of(context).textTheme.h4),
+          const SizedBox(height: 8),
+          Text(
+            'The system has been wiped or no users exist.',
+            style: TextStyle(color: colorScheme.mutedForeground),
+          ),
+          const SizedBox(height: 24),
+          ShadButton(
+            child: const Text('Setup App'),
+            onPressed: () => context.go(RouteConstants.onboarding),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// Custom Keypad Button Widget
+class _KeypadButton extends StatelessWidget {
+  final String? text;
+  final IconData? icon;
+  final VoidCallback onPressed;
+  final bool isAction;
+
+  const _KeypadButton({
+    this.text,
+    this.icon,
+    required this.onPressed,
+    this.isAction = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
+
+    return SizedBox(
+      width: 80,
+      height: 64,
+      child: isAction
+          ? TextButton(
+              onPressed: onPressed,
+              style: TextButton.styleFrom(
+                foregroundColor: colorScheme.mutedForeground,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              child: icon != null 
+                  ? Icon(icon, size: 24)
+                  : Text(text!, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+            )
+          : ElevatedButton(
+              onPressed: onPressed,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: colorScheme.background,
+                foregroundColor: colorScheme.foreground,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(color: colorScheme.border),
+                ),
+              ),
+              child: Text(text!, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w500)),
+            ),
     );
   }
 }

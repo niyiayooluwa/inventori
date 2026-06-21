@@ -1,706 +1,457 @@
-/// {@template dashboard_screen}
-/// The main dashboard screen of the application.
-///
-/// Layer: **Presentation**
-///
-/// This screen serves as the primary hub after login. It displays:
-/// - Key metrics (gross sales, profit, transaction count)
-/// - Active alerts (low stock, expiry warnings)
-/// - Segmented navigation between Overview, Stock, History, and Settings
-/// - An expandable FAB for quick actions (Add Stock, Record Sale)
-///
-/// Uses hooks for local state and Riverpod for global state.
-/// {@endtemplate}
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-import 'package:inventori/presentation/providers/auth_provider.dart';
+import 'package:go_router/go_router.dart';
+import 'package:inventori/router/route_constants.dart';
 import 'package:inventori/presentation/providers/app_providers.dart';
-import 'package:inventori/presentation/providers/ui_providers.dart';
-import 'package:inventori/presentation/widgets/segmented_control.dart';
-import 'package:inventori/presentation/widgets/metric_card.dart';
-import 'package:inventori/presentation/widgets/alert_card.dart';
-import 'package:inventori/presentation/widgets/fab_menu.dart';
-import 'package:inventori/data/models/product_model.dart';
-import 'package:inventori/data/models/sale_model.dart';
-import 'package:inventori/data/models/alert_model.dart';
+import 'package:inventori/presentation/providers/auth_provider.dart';
+import 'package:inventori/presentation/widgets/app_dialogs.dart';
 
-/// The dashboard screen widget.
-///
-/// Uses hooks for UI state management and Riverpod for global state.
+// Import your existing screens to use in the tabs
+import 'package:inventori/presentation/screens/inventory_screen.dart';
+import 'package:inventori/presentation/screens/history_screen.dart';
+import 'package:inventori/presentation/screens/settings_screen.dart';
+
 class DashboardScreen extends HookConsumerWidget {
   const DashboardScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // --- Global State ---
-    final user = ref.watch(authProvider).user;
-    final selectedTab = ref.watch(selectedTabProvider);
+    // UI State
+    final activeTab = useState(0);
+    final isFabOpen = useState(false);
+    final fabAnimationController = useAnimationController(
+      duration: const Duration(milliseconds: 250),
+    );
 
-    // --- Local State ---
-    final isLoading = useState(true);
-    final grossSales = useState(0);
-    final profit = useState(0);
-    final transactionCount = useState(0);
-    final products = useState<List<ProductModel>>([]);
-    final recentSales = useState<List<SaleModel>>([]);
-    final alerts = useState<List<AlertModel>>([]);
-
-    // --- Side effect: Load dashboard data ---
-    useEffect(() {
-      final future = Future.wait([
-        ref.read(productRepositoryProvider).getActiveProducts(),
-        ref
-            .read(salesRepositoryProvider)
-            .getSalesForDay(DateTime.now().toIso8601String().substring(0, 10)),
-        ref.read(alertsRepositoryProvider).getUnreadAlerts(),
-      ]);
-
-      future.then((results) {
-        products.value = results[0] as List<ProductModel>;
-        recentSales.value = results[1] as List<SaleModel>;
-        alerts.value = results[2] as List<AlertModel>;
-
-        // Calculate metrics from sales data
-        int totalSales = 0;
-        int totalProfit = 0;
-        for (final sale in recentSales.value) {
-          totalSales += sale.totalAmount;
-          totalProfit += sale.profit;
-        }
-        grossSales.value = totalSales;
-        profit.value = totalProfit;
-        transactionCount.value = recentSales.value.length;
-
-        isLoading.value = false;
-      });
-
-      return null;
-    }, const []);
-
-    // --- Helpers ---
-    void dismissAlert(int alertId) {
-      // Remove from local state
-      alerts.value = alerts.value.where((a) => a.id != alertId).toList();
-      // Mark as read in the database (fire and forget)
-      ref.read(alertsRepositoryProvider).markAsRead(alertId);
+    void toggleFab() {
+      isFabOpen.value = !isFabOpen.value;
+      if (isFabOpen.value) {
+        fabAnimationController.forward();
+      } else {
+        fabAnimationController.reverse();
+      }
     }
 
-    // --- Build ---
+    void executeFabAction(String action) {
+      toggleFab();
+      if (action == 'pos') {
+        context.push(RouteConstants.pos);
+      } else if (action == 'stock') {
+        showDialog(
+          context: context,
+          builder: (context) => const AddStockDialog(),
+        );
+      }
+    }
+
     return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: const Text('Inventori'),
-        backgroundColor: Colors.white,
-        elevation: 0,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout_rounded),
-            onPressed: () {
-              ref.read(authProvider.notifier).logout();
-            },
-            tooltip: 'Sign Out',
-          ),
-        ],
-      ),
-      body: Stack(
-        children: [
-          Column(
-            children: [
-              // Segmented Control
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: SegmentedControl(
-                  tabs: {
-                    AppTab.overview: 'Overview',
-                    AppTab.stock: 'Stock',
-                    AppTab.history: 'History',
-                    if (user?.role == 'owner') AppTab.settings: 'Settings',
-                  },
+      backgroundColor: Colors.grey[50], // Very light background for contrast with white cards
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                _buildHeader(context),
+                _buildSegmentedControl(context, activeTab, ref),
+                Expanded(
+                  child: IndexedStack(
+                    index: activeTab.value,
+                    children: const [
+                      _OverviewTab(),
+                      InventoryScreen(),
+                      HistoryScreen(),
+                      SettingsScreen(),
+                    ],
+                  ),
                 ),
-              ),
-              Expanded(
-                child: IndexedStack(
-                  index: _tabIndex(selectedTab),
-                  children: [
-                    _buildOverview(
-                      context,
-                      isLoading: isLoading.value,
-                      grossSales: grossSales.value,
-                      profit: profit.value,
-                      transactionCount: transactionCount.value,
-                      alerts: alerts.value,
-                      onDismissAlert: dismissAlert,
-                      ref: ref,
-                    ),
-                    _buildStockView(
-                      context,
-                      isLoading: isLoading.value,
-                      products: products.value,
-                    ),
-                    _buildHistoryView(
-                      context,
-                      isLoading: isLoading.value,
-                      sales: recentSales.value,
-                    ),
-                    if (user?.role == 'owner') _buildSettingsView(context, ref),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          // Floating Action Button
-          const Positioned(bottom: 24, right: 24, child: FabMenu()),
-        ],
-      ),
-    );
-  }
-
-  /// Maps [AppTab] to an index for [IndexedStack].
-  int _tabIndex(AppTab tab) {
-    switch (tab) {
-      case AppTab.overview:
-        return 0;
-      case AppTab.stock:
-        return 1;
-      case AppTab.history:
-        return 2;
-      case AppTab.settings:
-        return 3;
-    }
-  }
-
-  // --- View Builders ---
-
-  /// Builds the Overview tab.
-  Widget _buildOverview(
-    BuildContext context, {
-    required bool isLoading,
-    required int grossSales,
-    required int profit,
-    required int transactionCount,
-    required List<AlertModel> alerts,
-    required void Function(int) onDismissAlert,
-    required WidgetRef ref,
-  }) {
-    if (isLoading) {
-      return Center(
-        child: SpinKitRipple(
-          color: ShadTheme.of(context).colorScheme.primary,
-          size: 50.0,
-        ),
-      );
-    }
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Welcome
-          Text(
-            'Good ${_getTimeOfDay()}, ${ref.read(authProvider).user?.name ?? ''}',
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF52525B),
+              ],
             ),
-          ),
-          const SizedBox(height: 16),
-
-          // Metrics Grid
-          Row(
-            children: [
-              Expanded(
-                child: MetricCard(
-                  label: 'Gross Sales',
-                  value: _formatCurrency(grossSales),
-                  icon: Icons.bar_chart_rounded,
-                  subtitle: '$transactionCount transactions',
+            
+            // FAB Backdrop Blur
+            if (isFabOpen.value)
+              GestureDetector(
+                onTap: toggleFab,
+                child: Container(
+                  color: Colors.white.withOpacity(0.6),
+                  width: double.infinity,
+                  height: double.infinity,
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: MetricCard(
-                  label: 'Est. Profit',
-                  value: _formatCurrency(profit),
-                  icon: Icons.trending_up_rounded,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          // Alerts Section
-          if (alerts.isNotEmpty) ...[
-            const Text(
-              'Needs Attention',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF18181B),
-              ),
-            ),
-            const SizedBox(height: 12),
-            ...alerts.map(
-              (alert) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: _buildAlertCard(alert, onDismissAlert),
-              ),
-            ),
-            const SizedBox(height: 24),
           ],
-
-          // Quick Stats
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8F8F9),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE4E4E7)),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _buildQuickStat('Today', _formatCurrency(grossSales), '+12%'),
-                _buildQuickStat(
-                  'This Week',
-                  _formatCurrency(grossSales * 7),
-                  '+8%',
-                ),
-                _buildQuickStat(
-                  'This Month',
-                  _formatCurrency(grossSales * 30),
-                  '+5%',
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 80),
-        ],
-      ),
-    );
-  }
-
-  /// Builds the Stock tab.
-  Widget _buildStockView(
-    BuildContext context, {
-    required bool isLoading,
-    required List<ProductModel> products,
-  }) {
-    if (isLoading) {
-      return Center(
-        child: SpinKitRipple(
-          color: ShadTheme.of(context).colorScheme.primary,
-          size: 50.0,
         ),
-      );
-    }
-
-    if (products.isEmpty) {
-      return const Center(child: Text('No products in inventory.'));
-    }
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Inventory',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF18181B),
-            ),
-          ),
-          const SizedBox(height: 12),
-          ...products.map((product) => _buildStockItem(product)),
-          const SizedBox(height: 80),
-        ],
       ),
+      floatingActionButton: _buildExpandableFab(context, isFabOpen, fabAnimationController, toggleFab, executeFabAction),
     );
   }
 
-  /// Builds the History tab.
-  Widget _buildHistoryView(
-    BuildContext context, {
-    required bool isLoading,
-    required List<SaleModel> sales,
-  }) {
-    if (isLoading) {
-      return Center(
-        child: SpinKitRipple(
-          color: ShadTheme.of(context).colorScheme.primary,
-          size: 50.0,
-        ),
-      );
-    }
-
-    if (sales.isEmpty) {
-      return const Center(child: Text('No transactions recorded today.'));
-    }
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Today\'s Transactions',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF18181B),
-            ),
-          ),
-          const SizedBox(height: 12),
-          ...sales.map((sale) => _buildTransaction(sale)),
-          const SizedBox(height: 80),
-        ],
-      ),
-    );
-  }
-
-  /// Builds the Settings tab (owner only).
-  Widget _buildSettingsView(BuildContext context, WidgetRef ref) {
-    final user = ref.read(authProvider).user;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // User Profile
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8F8F9),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE4E4E7)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Center(
-                    child: Text(
-                      user?.name.substring(0, 2).toUpperCase() ?? '??',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 16,
-                        color: Color(0xFF18181B),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      user?.name ?? '',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                        color: Color(0xFF18181B),
-                      ),
-                    ),
-                    Text(
-                      user?.role ?? '',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF71717A),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          // Preferences
-          const Text(
-            'Preferences',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF71717A),
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          _buildSettingsItem(
-            icon: Icons.shield_outlined,
-            label: 'Alert Thresholds',
-            onTap: () {
-              // TODO: Show threshold modal
-            },
-          ),
-          _buildSettingsItem(
-            icon: Icons.person_add_rounded,
-            label: 'Add Attendant',
-            onTap: () {
-              // TODO: Show add attendant modal
-            },
-          ),
-          _buildSettingsItem(
-            icon: Icons.lock_reset_rounded,
-            label: 'Reset PIN',
-            onTap: () {
-              // TODO: Show reset PIN modal
-            },
-          ),
-          _buildSettingsItem(
-            icon: Icons.refresh_rounded,
-            label: 'Sync Data to Cloud',
-            onTap: () {
-              // TODO: Trigger sync
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // Logout
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              border: Border.all(color: const Color(0xFFFECACA)),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: ShadButton.outline(
-              onPressed: () {
-                ref.read(authProvider.notifier).logout();
-              },
-              width: double.infinity,
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.logout_rounded, size: 18),
-                  SizedBox(width: 8),
-                  Text('Sign Out'),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 80),
-        ],
-      ),
-    );
-  }
-
-  // --- Helper Widgets ---
-
-  /// Builds a settings list item.
-  Widget _buildSettingsItem({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return ShadButton.outline(
-      onPressed: onTap,
-      width: double.infinity,
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: const Color(0xFF71717A)),
-          const SizedBox(width: 12),
-          Text(
-            label,
-            style: const TextStyle(
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF18181B),
-            ),
-          ),
-          const Spacer(),
-          const Icon(
-            Icons.chevron_right_rounded,
-            size: 18,
-            color: Color(0xFFA1A1AA),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Builds an alert card from an [AlertModel].
-  Widget _buildAlertCard(AlertModel alert, void Function(int) onDismiss) {
-    // Determine if it's low stock or expiry based on the type
-    final isLowStock = alert.type == 'low_stock';
-
-    return AlertCard(
-      title: isLowStock ? 'Low Stock' : 'Approaching Expiry',
-      description: alert.message,
-      icon: isLowStock ? Icons.warning_amber_rounded : Icons.calendar_today,
-      color: isLowStock
-          ? ShadTheme.of(alert as BuildContext).colorScheme.destructive
-          : const Color(0xFFF59E0B),
-      bgColor: isLowStock ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
-      onDismiss: () => onDismiss(alert.id!),
-    );
-  }
-
-  /// Builds a stock item tile.
-  Widget _buildStockItem(ProductModel product) {
-    final isLow = product.currentQty <= product.lowStockThreshold;
+  Widget _buildHeader(BuildContext context) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
+    final textTheme = ShadTheme.of(context).textTheme;
 
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0xFFF4F4F5))),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                product.name,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w500,
-                  fontSize: 14,
-                  color: Color(0xFF18181B),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '${_formatCurrency(product.sellingPrice)} / ${product.unit}',
-                style: const TextStyle(fontSize: 12, color: Color(0xFF71717A)),
-              ),
-            ],
-          ),
-          Text(
-            product.currentQty.toStringAsFixed(1),
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: isLow ? const Color(0xFFEF4444) : const Color(0xFF18181B),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Builds a transaction tile.
-  Widget _buildTransaction(SaleModel sale) {
-    final time = sale.recordedAt.substring(11, 16); // HH:MM from ISO string
-
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0xFFF4F4F5))),
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
+      decoration: BoxDecoration(
+        color: colorScheme.background,
+        border: Border(bottom: BorderSide(color: colorScheme.border)),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF4F4F5),
-                  borderRadius: BorderRadius.circular(6),
+              Icon(Icons.inventory_2_rounded, color: colorScheme.foreground, size: 24),
+              const SizedBox(width: 8),
+              Text(
+                'Inventori',
+                style: textTheme.h4.copyWith(
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: -0.5,
                 ),
-                child: const Icon(
-                  Icons.receipt_rounded,
-                  size: 16,
-                  color: Color(0xFF18181B),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Sale #${sale.id}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w500,
-                      fontSize: 14,
-                      color: Color(0xFF18181B),
-                    ),
-                  ),
-                  Text(
-                    '$time • ${sale.totalAmount ~/ 100 ~/ 1000} items', // Rough estimate
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF71717A),
-                    ),
-                  ),
-                ],
               ),
             ],
           ),
-          Text(
-            _formatCurrency(sale.totalAmount),
-            style: const TextStyle(
-              fontWeight: FontWeight.w600,
-              fontSize: 14,
-              color: Color(0xFF18181B),
-            ),
-          ),
+          // Notification bell removed per request
         ],
       ),
     );
   }
 
-  /// Builds a quick stat item.
-  Widget _buildQuickStat(String label, String value, String change) {
-    final isPositive = change.startsWith('+');
+  Widget _buildSegmentedControl(BuildContext context, ValueNotifier<int> activeTab, WidgetRef ref) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
+    final user = ref.watch(authProvider).user;
+
+    return Container(
+      color: colorScheme.background,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: colorScheme.muted,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            _buildTabButton(context, 'Overview', 0, activeTab),
+            _buildTabButton(context, 'Stock', 1, activeTab),
+            _buildTabButton(context, 'History', 2, activeTab),
+            if (user?.role.toLowerCase() == 'owner')
+              _buildTabButton(context, 'Settings', 3, activeTab),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTabButton(BuildContext context, String label, int index, ValueNotifier<int> activeTab) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
+    final isActive = activeTab.value == index;
+
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => activeTab.value = index,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: isActive ? colorScheme.background : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            boxShadow: isActive
+                ? [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4, offset: const Offset(0, 1))]
+                : [],
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+              color: isActive ? colorScheme.foreground : colorScheme.mutedForeground,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExpandableFab(
+    BuildContext context, 
+    ValueNotifier<bool> isFabOpen, 
+    AnimationController controller, 
+    VoidCallback toggleFab,
+    Function(String) executeFabAction,
+  ) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
 
     return Column(
+      mainAxisAlignment: MainAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF71717A),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-            color: Color(0xFF18181B),
-          ),
-        ),
-        Text(
-          change,
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w500,
-            color: isPositive
-                ? const Color(0xFF10B981)
-                : const Color(0xFFEF4444),
+        if (isFabOpen.value) ...[
+          _buildFabAction(context, 'Add Stock', Icons.add_box_outlined, () => executeFabAction('stock')),
+          const SizedBox(height: 12),
+          _buildFabAction(context, 'Record Sale', Icons.shopping_cart_outlined, () => executeFabAction('pos')),
+          const SizedBox(height: 16),
+        ],
+        FloatingActionButton(
+          backgroundColor: isFabOpen.value ? colorScheme.foreground.withOpacity(0.9) : colorScheme.foreground,
+          elevation: isFabOpen.value ? 0 : 4,
+          onPressed: toggleFab,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
+          child: RotationTransition(
+            turns: Tween(begin: 0.0, end: 0.125).animate(controller), // Rotates exactly 45 degrees to make an X
+            child: Icon(Icons.add_rounded, color: colorScheme.background, size: 28),
           ),
         ),
       ],
     );
   }
 
-  // --- Helpers ---
+  Widget _buildFabAction(BuildContext context, String tooltip, IconData icon, VoidCallback onTap) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
 
-  /// Formats kobo to naira.
-  String _formatCurrency(int amountInKobo) {
-    return '₦${(amountInKobo / 100).toStringAsFixed(0)}';
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: colorScheme.background,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: colorScheme.border),
+            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4)],
+          ),
+          child: Text(tooltip, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(width: 12),
+        FloatingActionButton.small(
+          heroTag: tooltip,
+          backgroundColor: colorScheme.background,
+          foregroundColor: colorScheme.foreground,
+          elevation: 2,
+          onPressed: onTap,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
+          child: Icon(icon, size: 20),
+        ),
+      ],
+    );
+  }
+}
+
+class _OverviewTab extends HookConsumerWidget {
+  const _OverviewTab();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
+    
+    // Fetch today's sales for stats
+    final timeframe = useState<String>('Daily');
+    
+    final salesAsync = ref.watch(overviewAnalyticsProvider(timeframe.value));
+    final sales = salesAsync.value ?? [];
+    
+    final grossSales = sales.fold<int>(0, (sum, sale) => sum + sale.totalAmount);
+    final estProfit = sales.fold<int>(0, (sum, sale) => sum + sale.profit);
+    final transCount = sales.length;
+
+    // Fetch active products to identify low stock alerts
+    final productsAsync = ref.watch(productsFutureProvider);
+    final products = productsAsync.value ?? [];
+    
+    final lowStockProducts = products.where((p) => p.currentQty <= p.lowStockThreshold).toList();
+
+    // Local state to allow dismissing alerts from the UI temporarily
+    final dismissedAlerts = useState<Set<int>>({});
+    final visibleAlerts = lowStockProducts.where((p) => !dismissedAlerts.value.contains(p.id!)).toList();
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Timeframe Selector
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: colorScheme.muted,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: ['Daily', 'Weekly', 'Monthly'].map((tf) {
+                final isSelected = timeframe.value == tf;
+                return Expanded(
+                  child: InkWell(
+                    onTap: () => timeframe.value = tf,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      decoration: BoxDecoration(
+                        color: isSelected ? colorScheme.background : Colors.transparent,
+                        borderRadius: BorderRadius.circular(6),
+                        boxShadow: isSelected 
+                          ? [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 4, offset: const Offset(0, 2))]
+                          : null,
+                      ),
+                      child: Center(
+                        child: Text(
+                          tf,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                            color: isSelected ? colorScheme.foreground : colorScheme.mutedForeground,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 24),
+          
+          // Stat Cards
+          Row(
+            children: [
+              Expanded(child: _buildStatCard(context, 'Gross Sales', '₦$grossSales', '$transCount trans.', Icons.bar_chart_rounded)),
+              const SizedBox(width: 12),
+              Expanded(child: _buildStatCard(context, 'Est. Profit', '₦$estProfit', 'Via Cost', Icons.trending_up_rounded, isPositive: estProfit >= 0)),
+            ],
+          ),
+          const SizedBox(height: 24),
+          
+          const Text(
+            'Needs Attention',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: -0.2),
+          ),
+          const SizedBox(height: 12),
+          
+          // Alerts Container
+          if (visibleAlerts.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 40),
+              decoration: BoxDecoration(
+                border: Border.all(color: colorScheme.border, style: BorderStyle.solid),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                children: [
+                  Icon(Icons.check_circle_outline, size: 24, color: colorScheme.mutedForeground),
+                  const SizedBox(height: 8),
+                  Text('You\'re all caught up.', style: TextStyle(color: colorScheme.mutedForeground, fontSize: 14)),
+                ],
+              ),
+            )
+          else ...[
+            for (final product in visibleAlerts)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _buildAlertCard(
+                  context: context,
+                  title: 'Low Stock',
+                  message: '${product.name} is down to ${product.currentQty.toStringAsFixed(product.currentQty.truncateToDouble() == product.currentQty ? 0 : 1)} ${product.unit}. Threshold is ${product.lowStockThreshold.toStringAsFixed(product.lowStockThreshold.truncateToDouble() == product.lowStockThreshold ? 0 : 1)}.',
+                  icon: Icons.warning_amber_rounded,
+                  isDestructive: true,
+                  onDismiss: () {
+                    if (product.id != null) {
+                      dismissedAlerts.value = {...dismissedAlerts.value, product.id!};
+                    }
+                  },
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
   }
 
-  /// Returns a greeting based on the current time.
-  String _getTimeOfDay() {
-    final hour = DateTime.now().hour;
-    if (hour < 12) return 'morning';
-    if (hour < 17) return 'afternoon';
-    return 'evening';
+  Widget _buildStatCard(BuildContext context, String title, String amount, String subtitle, IconData icon, {bool isPositive = false}) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
+
+    return Container(
+      height: 110,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colorScheme.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colorScheme.border),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 4, offset: const Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: colorScheme.mutedForeground, letterSpacing: -0.2)),
+              Icon(icon, size: 16, color: colorScheme.mutedForeground),
+            ],
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                amount,
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, letterSpacing: -0.5),
+              ),
+              const SizedBox(height: 2),
+              Text(subtitle, style: TextStyle(fontSize: 10, color: colorScheme.mutedForeground, letterSpacing: 0.5, fontWeight: FontWeight.w600)),
+            ],
+          )
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAlertCard({
+    required BuildContext context, 
+    required String title, 
+    required String message, 
+    required IconData icon, 
+    required bool isDestructive,
+    required VoidCallback onDismiss,
+  }) {
+    final bgColor = isDestructive ? Colors.red.shade50 : Colors.amber.shade50;
+    final borderColor = isDestructive ? Colors.red.shade200 : Colors.amber.shade200;
+    final fgColor = isDestructive ? Colors.red.shade700 : Colors.amber.shade700;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: fgColor),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: fgColor)),
+                const SizedBox(height: 4),
+                Text(message, style: TextStyle(fontSize: 13, color: fgColor.withOpacity(0.8), height: 1.4)),
+              ],
+            ),
+          ),
+          InkWell(
+            onTap: onDismiss,
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.all(4.0),
+              child: Icon(Icons.close, size: 16, color: fgColor.withOpacity(0.5)),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

@@ -1,61 +1,126 @@
-/// {@template splash_screen_file}
-/// Provides the initial splash screen displayed during app bootstrap.
-///
-/// Layer: **Presentation**
-///
-/// This file defines the [SplashScreen], a purely presentational widget
-/// that occupies the screen while asynchronous initialization tasks (like
-/// checking local storage for an active session or determining if the store
-/// owner account has been set up) resolve in the background.
-///
-/// Responsibilities:
-///   - Render a simple, un-intrusive loading UI.
-///   - Prevent interaction until routing logic takes over.
-///
-/// Relationships:
-///   - Rendered by [GoRouter] or the root app while awaiting the
-///     auth state provider or database initialization.
-/// {@endtemplate}
 import 'package:flutter/material.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 
-/// {@template splash_screen}
-/// A simple splash screen displaying a loading indicator.
-///
-/// Pattern: **StatelessWidget**
-///
-/// This is a dumb widget. It manages no state, triggers no side-effects,
-/// and reads no providers.
-///
-/// What it manages:
-///   - A centered indeterminate progress indicator.
-///
-/// What it does NOT do:
-///   - It does not contain the initialization logic itself.
-///   - It does not dictate navigation away from itself.
-///
-/// Gotchas:
-///   - If the app gets stuck on this screen, it indicates that the routing
-///     initialization (e.g., `redirect` in `GoRouter`) is deadlocked or failed
-///     silently before emitting a new path.
-/// {@endtemplate}
-class SplashScreen extends StatelessWidget {
-  /// Creates a [SplashScreen].
-  ///
-  /// Parameters:
-  ///   [key] - Optional widget key.
+class SplashScreen extends HookConsumerWidget {
   const SplashScreen({super.key});
 
-  /// Builds the splash screen UI.
-  ///
-  /// Parameters:
-  ///   [context] - The build context.
-  ///
-  /// Returns: A [Scaffold] containing a centered [CircularProgressIndicator].
-  ///
-  /// Throws: Nothing.
   @override
-  Widget build(BuildContext context) {
-    // Scaffold provides the default white background (or dark mode equivalent).
-    return const Scaffold(body: Center(child: CircularProgressIndicator()));
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Setup the pulse animation matching the CSS keyframes
+    final animationController = useAnimationController(
+      duration: const Duration(seconds: 2),
+    )..repeat(reverse: true);
+
+    final scaleAnimation = Tween<double>(begin: 1.0, end: 0.95).animate(
+      CurvedAnimation(
+        parent: animationController,
+        curve: Curves.easeInOut,
+      ),
+    );
+
+    final opacityAnimation = Tween<double>(begin: 1.0, end: 0.8).animate(
+      CurvedAnimation(
+        parent: animationController,
+        curve: Curves.easeInOut,
+      ),
+    );
+
+    final colorScheme = ShadTheme.of(context).colorScheme;
+
+    return Scaffold(
+      backgroundColor: colorScheme.background,
+      body: Stack(
+        children: [
+          // Center Pulsing Logo
+          Center(
+            child: AnimatedBuilder(
+              animation: animationController,
+              builder: (context, child) {
+                return Transform.scale(
+                  scale: scaleAnimation.value,
+                  child: Opacity(
+                    opacity: opacityAnimation.value,
+                    child: child,
+                  ),
+                );
+              },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // White Icon Container (w-20 h-20 rounded-3xl)
+                  Container(
+                    width: 80,
+                    height: 80,
+                    decoration: BoxDecoration(
+                      color: colorScheme.foreground,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colorScheme.foreground.withOpacity(0.1),
+                          blurRadius: 24,
+                          spreadRadius: 8,
+                        ),
+                      ],
+                    ),
+                    child: Center(
+                      child: Icon(
+                        Icons.inventory_2_rounded, // Closest to lucide boxes
+                        size: 40,
+                        color: colorScheme.background,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  
+                  // App Title
+                  Text(
+                    'Inventori',
+                    style: TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: -0.5, // tracking-tight
+                      color: colorScheme.foreground,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  
+                  // Subtitle
+                  Text(
+                    'AUTOMATION',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 2.0, // tracking-widest
+                      color: colorScheme.mutedForeground,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          
+          // Bottom Loading Spinner
+          Positioned(
+            bottom: 64,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    colorScheme.mutedForeground,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

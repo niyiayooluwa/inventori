@@ -19,18 +19,16 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import 'package:inventori/core/constants/route_constants.dart';
+import 'package:inventori/router/route_constants.dart';
 import 'package:inventori/core/constants/app_constants.dart';
+import 'package:inventori/presentation/providers/app_providers.dart';
 import 'package:inventori/presentation/providers/auth_provider.dart';
 
 import 'package:inventori/presentation/screens/splash_screen.dart';
 import 'package:inventori/presentation/screens/onboarding_screen.dart';
 import 'package:inventori/presentation/screens/login_screen.dart';
 import 'package:inventori/presentation/screens/dashboard_screen.dart';
-import 'package:inventori/presentation/screens/inventory_screen.dart';
 import 'package:inventori/presentation/screens/pos_screen.dart';
-import 'package:inventori/presentation/screens/history_screen.dart';
-import 'package:inventori/presentation/screens/settings_screen.dart';
 
 part 'router.g.dart';
 
@@ -114,17 +112,7 @@ GoRouter router(Ref ref) {
         return RouteConstants.dashboard;
       }
 
-      // Role-based guarding: Attendants cannot access certain screens.
-      if (isLoggedIn && authState.user!.role == AppConstants.roleAttendant) {
-        final restrictedRoutes = [
-          RouteConstants.inventory,
-          RouteConstants.settings,
-        ];
-        // Redirect unauthorized attendants back to the dashboard.
-        if (restrictedRoutes.contains(state.matchedLocation)) {
-          return RouteConstants.dashboard;
-        }
-      }
+      // Role-based guarding is managed natively by DashboardScreen's tabs.
 
       // No redirect needed — allow navigation to proceed.
       return null;
@@ -150,27 +138,10 @@ GoRouter router(Ref ref) {
         path: RouteConstants.dashboard,
         builder: (context, state) => const DashboardScreen(),
       ),
-      /// '/inventory' — Displays product stock and management.
-      /// Restricted to admins.
-      GoRoute(
-        path: RouteConstants.inventory,
-        builder: (context, state) => const InventoryScreen(),
-      ),
       /// '/pos' — Point of Sale screen for ringing up transactions.
       GoRoute(
         path: RouteConstants.pos,
         builder: (context, state) => const PosScreen(),
-      ),
-      /// '/history' — Displays past transactions and records.
-      GoRoute(
-        path: RouteConstants.history,
-        builder: (context, state) => const HistoryScreen(),
-      ),
-      /// '/settings' — App configuration and user preferences.
-      /// Restricted to admins.
-      GoRoute(
-        path: RouteConstants.settings,
-        builder: (context, state) => const SettingsScreen(),
       ),
     ],
   );

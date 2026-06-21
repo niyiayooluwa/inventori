@@ -1,162 +1,183 @@
-/// {@template inventory_screen}
-/// A screen widget that manages the product inventory.
-/// 
-/// Layer: **Presentation** — this widget is responsible for displaying the
-/// list of products and interacting with user input to add products or stock.
-/// It delegates data fetching to the [productRepositoryProvider].
-///
-/// Responsibilities:
-///   - Display a list of all active products with their current stock levels.
-///   - Allow the user to add new products via [AddProductDialog].
-///   - Allow the user to add stock to existing products via [AddStockDialog].
-///
-/// What it does NOT do:
-///   - It does not directly interact with the database; it uses the repository.
-///   - It does not perform stock validation logic directly.
-///
-/// Related files:
-///   - [ProductModel]: The domain model representing a product.
-///   - [AddProductDialog]: The dialog shown to create a new product.
-///   - [AddStockDialog]: The dialog shown to increase product stock.
-/// {@endtemplate}
 import 'package:flutter/material.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:inventori/presentation/providers/app_providers.dart';
-import 'package:inventori/data/models/product_model.dart';
-import 'package:inventori/presentation/widgets/dialogs/add_product_modal.dart';
-import 'package:inventori/presentation/widgets/dialogs/add_stock_modal.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 
-/// A screen widget that manages the product inventory.
-/// 
-/// This screen displays a list of all active products, their current stock
-/// levels, and pricing information. It provides functionality to add new
-/// products and update existing stock quantities.
-class InventoryScreen extends ConsumerStatefulWidget {
-  /// Creates a new [InventoryScreen] widget.
-  ///
-  /// The [key] parameter is optional and used to control how one widget
-  /// replaces another widget in the tree.
+import 'package:inventori/presentation/providers/app_providers.dart';
+import 'package:inventori/presentation/providers/auth_provider.dart';
+import 'package:inventori/presentation/widgets/app_dialogs.dart';
+
+class InventoryScreen extends HookConsumerWidget {
   const InventoryScreen({super.key});
 
-  /// Creates the mutable state for this widget at a given location in the tree.
-  /// 
-  /// Returns a [ConsumerState] that manages the state for [InventoryScreen].
   @override
-  ConsumerState<InventoryScreen> createState() => _InventoryScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
+    final textTheme = ShadTheme.of(context).textTheme;
 
-/// The state class for [InventoryScreen].
-/// 
-/// Manages the list of active products.
-/// Uses a [ConsumerState] to access Riverpod providers.
-class _InventoryScreenState extends ConsumerState<InventoryScreen> {
-  /// The list of active products currently loaded.
-  List<ProductModel> _products = [];
+    // Fetch Products from the database using riverpod
+    final productsAsync = ref.watch(productsFutureProvider);
+    final products = productsAsync.value ?? [];
 
-  /// Called when this widget is inserted into the tree.
-  /// 
-  /// Triggers the initial loading of products.
-  @override
-  void initState() {
-    super.initState();
-    _loadProducts();
-  }
+    final user = ref.watch(authProvider).user;
+    final isOwner = user?.role.toLowerCase() == 'owner';
 
-  /// Fetches the active products from the repository and updates the state.
-  /// 
-  /// Returns: void. Side-effect: updates [_products] and calls [setState].
-  /// 
-  /// NOTE: This is an async method that updates state without checking [mounted]
-  ///       because the repository call is typically fast, but checking [mounted] is best practice.
-  void _loadProducts() async {
-    // Delegate data fetching to the repository provider.
-    final products = await ref
-        .read(productRepositoryProvider)
-        .getActiveProducts();
-    setState(() {
-      _products = products;
-    });
-  }
-
-  /// Displays a dialog to add a new product to the inventory.
-  /// 
-  /// Awaits the dialog's return value. If true (indicating a product was added),
-  /// reloads the products list.
-  /// 
-  /// Returns: void. Side-effect: opens an [AddProductDialog] and may reload products.
-  void _showAddProductDialog() async {
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => const AddProductDialog(),
-    );
-    if (result == true) {
-      // Reload products to reflect the newly added item.
-      _loadProducts();
-    }
-  }
-
-  /// Displays a dialog to add stock to a specific product.
-  /// 
-  /// Parameters:
-  ///   [product] - The [ProductModel] to add stock to.
-  /// 
-  /// Awaits the dialog's return value. If true (indicating stock was added),
-  /// reloads the products list to update quantities.
-  /// 
-  /// Returns: void. Side-effect: opens an [AddStockDialog] and may reload products.
-  void _showAddStockDialog(ProductModel product) async {
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => AddStockDialog(product: product),
-    );
-    if (result == true) {
-      // Reload products to reflect the updated stock levels.
-      _loadProducts();
-    }
-  }
-
-  /// Describes the part of the user interface represented by this widget.
-  /// 
-  /// Parameters:
-  ///   [context] - The build context for this widget.
-  /// 
-  /// Returns: A [Widget] representing the entire inventory screen layout.
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Inventory'),
-      ),
-      // Display a placeholder message if the list is empty.
-      body: _products.isEmpty
-          ? const Center(child: Text('No products found. Add some!'))
-          : ListView.builder(
-              itemCount: _products.length,
-              itemBuilder: (context, index) {
-                final product = _products[index];
-                return ListTile(
-                  title: Text(product.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  // Convert costPrice from kobo to Naira by dividing by 100.
-                  subtitle: Text('Stock: ${product.currentQty} ${product.unit} | Cost: ₦${product.costPrice / 100}'),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Convert sellingPrice from kobo to Naira by dividing by 100.
-                      Text('₦${product.sellingPrice / 100}', style: const TextStyle(fontSize: 16)),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        icon: const Icon(Icons.add_box, color: Colors.deepPurple),
-                        onPressed: () => _showAddStockDialog(product),
-                        tooltip: 'Add Stock',
-                      ),
-                    ],
+      backgroundColor: Colors.transparent, // Background managed by Dashboard
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Inventory',
+                    style: textTheme.h4.copyWith(
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: -0.5,
+                    ),
                   ),
-                );
-              },
+                  
+                  // "+ New Product" Button matching HTML mockup
+                  if (isOwner)
+                    InkWell(
+                    onTap: () {
+                      showDialog(
+                        context: context,
+                        builder: (context) => const AddProductDialog(),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.blue[50],
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.add, size: 14, color: Colors.blue[700]),
+                          const SizedBox(width: 4),
+                          Text(
+                            'New Product',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.blue[700],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _showAddProductDialog,
-        child: const Icon(Icons.add),
+          ),
+
+          if (productsAsync.isLoading)
+            const SliverFillRemaining(
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (products.isEmpty)
+            SliverFillRemaining(
+              child: Center(
+                child: Text('No products in inventory.', style: TextStyle(color: colorScheme.mutedForeground)),
+              ),
+            )
+          else
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final product = products[index];
+                  final isLowStock = product.currentQty <= product.lowStockThreshold;
+
+                  return InkWell(
+                    onTap: () {
+                      // Quick-action: Tap a product to restock it
+                      showDialog(
+                        context: context,
+                        builder: (context) => const AddStockDialog(),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(
+                            color: colorScheme.border,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          // Left side: Name and Price
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                product.name,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '₦${product.sellingPrice} / ${product.unit}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colorScheme.mutedForeground,
+                                ),
+                              ),
+                            ],
+                          ),
+                          
+                          // Right side: Stock Level and Delete Button
+                          Row(
+                            children: [
+                              Text(
+                                product.currentQty.toStringAsFixed(product.currentQty.truncateToDouble() == product.currentQty ? 0 : 1),
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: isLowStock ? colorScheme.destructive : colorScheme.foreground,
+                                ),
+                              ),
+                              if (isOwner) ...[
+                                const SizedBox(width: 16),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline, size: 20),
+                                  color: colorScheme.destructive,
+                                  onPressed: () async {
+                                    await ref.read(productRepositoryProvider).softDeleteProduct(product.id!);
+                                    ref.invalidate(productsFutureProvider);
+                                    if (context.mounted) {
+                                      ShadToaster.of(context).show(const ShadToast(description: Text('Product removed.')));
+                                    }
+                                  },
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+                childCount: products.length,
+              ),
+            ),
+          
+          // Bottom padding for scroll clearance above the FAB/nav bar
+          const SliverToBoxAdapter(
+            child: SizedBox(height: 80),
+          ),
+        ],
       ),
     );
   }

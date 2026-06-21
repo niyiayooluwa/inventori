@@ -32,16 +32,7 @@ class RouteConstants {
   
   /// The route path for the dashboard screen.
   static const String dashboard = '/dashboard';
-  
-  /// The route path for the inventory screen.
-  static const String inventory = '/inventory';
-  
+
   /// The route path for the point of sale (POS) screen.
   static const String pos = '/pos';
-  
-  /// The route path for the history screen.
-  static const String history = '/history';
-  
-  /// The route path for the settings screen.
-  static const String settings = '/settings';
 }

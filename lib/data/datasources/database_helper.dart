@@ -340,4 +340,22 @@ class DatabaseHelper {
       )
     ''');
   }
+
+  /// Clears all data from the database.
+  /// 
+  /// Used for resetting the app to a fresh installation state.
+  Future<void> clearAllData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('monthly_reports');
+      await txn.delete('weekly_reports');
+      await txn.delete('daily_reports');
+      await txn.delete('alerts');
+      await txn.delete('sale_line_items');
+      await txn.delete('sales');
+      await txn.delete('stock_entries');
+      await txn.delete('products');
+      await txn.delete('users');
+    });
+  }
 }
