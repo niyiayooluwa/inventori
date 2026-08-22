@@ -16,8 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:inventori/router/router.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-
-import 'package:inventori/core/utils/background_tasks.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// The main entry point of the application.
 ///
@@ -32,13 +31,13 @@ Future<void> main() async {
   // This is required because we are calling async native code (Workmanager) before runApp.
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize the Workmanager plugin for background isolate execution.
-  await BackgroundTaskManager.initialize();
-  // Register the daily expiry and report jobs with the OS scheduler.
-  BackgroundTaskManager.registerPeriodicTasks();
-  // Run critical fallbacks immediately on startup in case the OS killed the background tasks.
-  await BackgroundTaskManager.runStartupFallbacks();
+  // Initialize Supabase backend
+  await Supabase.initialize(
+    url: 'https://gltaqktvsyekxxcznmme.supabase.co',
+    publishableKey: 'sb_publishable_XNpxiOF5PVXA0fgCDCoODg_6F70dJ18',
+  );
 
+  // Background tasks are handled natively by Supabase Triggers now!
   // Create a dedicated container for Riverpod to hold app-wide state.
   // Passing this explicitly to UncontrolledProviderScope is useful for tests or external access.
   final container = ProviderContainer();
