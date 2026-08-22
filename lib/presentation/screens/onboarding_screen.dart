@@ -6,6 +6,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inventori/router/route_constants.dart';
 import 'package:inventori/presentation/providers/auth_provider.dart';
+import 'package:inventori/core/error/error_handler.dart';
 
 class OnboardingScreen extends HookConsumerWidget {
   const OnboardingScreen({super.key});
@@ -86,14 +87,11 @@ class OnboardingScreen extends HookConsumerWidget {
       } catch (e, st) {
         debugPrint('Signup Error: $e\n$st');
         if (context.mounted) {
-          final errorMsg = e.toString();
-          final shortMsg = errorMsg.length > 100
-              ? '${errorMsg.substring(0, 100)}...'
-              : errorMsg;
+          final friendlyMessage = AppErrorHandler.getUserFriendlyMessage(e);
           ShadToaster.of(context).show(
             ShadToast.destructive(
               title: const Text('Setup Failed'),
-              description: Text(shortMsg),
+              description: Text(friendlyMessage),
             ),
           );
         }

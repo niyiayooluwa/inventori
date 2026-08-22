@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:inventori/core/error/error_handler.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inventori/router/route_constants.dart';
 import 'package:inventori/presentation/providers/auth_provider.dart';
@@ -37,9 +39,10 @@ class LoginScreen extends HookConsumerWidget {
       } catch (e, st) {
         debugPrint('Login Error: $e\n$st');
         if (context.mounted) {
+          final friendlyMessage = AppErrorHandler.getUserFriendlyMessage(e);
           ShadToaster.of(
             context,
-          ).show(ShadToast.destructive(description: Text('Login failed: $e')));
+          ).show(ShadToast.destructive(description: Text(friendlyMessage)));
         }
       } finally {
         if (context.mounted) {
@@ -71,10 +74,14 @@ class LoginScreen extends HookConsumerWidget {
                       ),
                     ],
                   ),
-                  child: Icon(
-                    Icons.inventory_2_rounded,
-                    color: colorScheme.background,
-                    size: 28,
+                  child: SvgPicture.asset(
+                    'assets/logo.svg',
+                    colorFilter: ColorFilter.mode(
+                      colorScheme.background,
+                      BlendMode.srcIn,
+                    ),
+                    width: 28,
+                    height: 28,
                   ),
                 ),
                 const SizedBox(height: 24),

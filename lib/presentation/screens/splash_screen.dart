@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 class SplashScreen extends HookConsumerWidget {
   const SplashScreen({super.key});
@@ -56,10 +57,14 @@ class SplashScreen extends HookConsumerWidget {
                       ],
                     ),
                     child: Center(
-                      child: Icon(
-                        Icons.inventory_2_rounded, // Closest to lucide boxes
-                        size: 40,
-                        color: colorScheme.background,
+                      child: SvgPicture.asset(
+                        'assets/logo.svg',
+                        width: 40,
+                        height: 40,
+                        colorFilter: ColorFilter.mode(
+                          colorScheme.background,
+                          BlendMode.srcIn,
+                        ),
                       ),
                     ),
                   ),

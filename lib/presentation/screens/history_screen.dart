@@ -44,19 +44,11 @@ class HistoryScreen extends HookConsumerWidget {
       }
 
       for (final entry in stockEntries) {
-        final product = products.firstWhere(
-          (p) => p.id == entry.productId,
-          orElse: () => products.first,
-        );
-        final productName = product.id == entry.productId
-            ? product.name
-            : 'Unknown Product';
-        final packageType = product.id == entry.productId
-            ? product.packageType
-            : 'Package';
-        final itemsPerPackage = product.id == entry.productId
-            ? product.itemsPerPackage
-            : 1;
+        final product = products.where((p) => p.id == entry.productId).firstOrNull;
+
+        final productName = product != null ? product.name : 'Unknown Product';
+        final packageType = product != null ? product.packageType : 'Package';
+        final itemsPerPackage = product != null ? product.itemsPerPackage : 1;
 
         entries.add(
           RestockActivity(
