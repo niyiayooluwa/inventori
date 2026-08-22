@@ -32,7 +32,9 @@ void main() {
       try {
         final currentStock = 5.0;
         final requestedStock = 10.0;
-        if (currentStock < requestedStock) throw Exception('Insufficient stock');
+        if (currentStock < requestedStock) {
+          throw Exception('Insufficient stock');
+        }
       } catch (e) {
         threwException = true;
       }

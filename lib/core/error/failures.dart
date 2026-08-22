@@ -1,7 +1,7 @@
 /// {@template failures_file}
 /// Contains the core failure types for the application.
 ///
-/// Layer: **Core / Domain** — This file belongs to the core cross-cutting 
+/// Layer: **Core / Domain** — This file belongs to the core cross-cutting
 /// concerns, serving as the standard error representation across the app.
 ///
 /// Responsibilities:
@@ -9,7 +9,7 @@
 ///   - Provide specific failure subtypes to map exceptions into domain-level errors.
 ///
 /// Relationships:
-///   - Used by repositories and usecases across the domain and data layers to return 
+///   - Used by repositories and usecases across the domain and data layers to return
 ///     typed errors instead of throwing raw exceptions.
 /// {@endtemplate}
 
@@ -17,9 +17,9 @@
 /// Represents a generic failure within the application.
 ///
 /// Pattern: Base exception/error class.
-/// 
+///
 /// This class ensures that all failures have a consistent structure (a readable message)
-/// so that UI components can display meaningful error states without knowing the 
+/// so that UI components can display meaningful error states without knowing the
 /// underlying implementation details of the error.
 /// {@endtemplate}
 abstract class Failure {
@@ -53,7 +53,7 @@ class CacheFailure extends Failure {
 /// {@template validation_failure_class}
 /// Represents a failure due to data validation errors.
 ///
-/// Used when domain logic rejects input, such as an invalid email format 
+/// Used when domain logic rejects input, such as an invalid email format
 /// or a negative quantity.
 /// {@endtemplate}
 class ValidationFailure extends Failure {
