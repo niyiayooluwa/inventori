@@ -16,20 +16,20 @@
 /// A static utility class containing route paths as constants.
 ///
 /// Pattern: Static Constants Class.
-/// 
+///
 /// What it does NOT do:
 ///   - It does not define the routing logic, parameters, or transitions.
 /// {@endtemplate}
 class RouteConstants {
   /// The route path for the splash screen.
   static const String splash = '/splash';
-  
+
   /// The route path for the onboarding screen.
   static const String onboarding = '/onboarding';
-  
+
   /// The route path for the login screen.
   static const String login = '/login';
-  
+
   /// The route path for the dashboard screen.
   static const String dashboard = '/dashboard';
 
