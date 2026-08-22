@@ -3,13 +3,9 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:inventori/data/datasources/database_helper.dart';
-import 'package:inventori/data/models/user_model.dart';
 import 'package:inventori/data/models/product_model.dart';
 import 'package:inventori/presentation/providers/auth_provider.dart';
 import 'package:inventori/presentation/providers/app_providers.dart';
-import 'package:inventori/router/route_constants.dart';
 
 /// A helper widget to keep all dialogs visually consistent
 class _BaseDialog extends StatelessWidget {
@@ -49,18 +45,32 @@ class _BaseDialog extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(title, style: textTheme.h4.copyWith(fontWeight: FontWeight.w600)),
+                        Text(
+                          title,
+                          style: textTheme.h4.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         const SizedBox(height: 4),
-                        Text(subtitle, style: TextStyle(color: colorScheme.mutedForeground, fontSize: 14)),
+                        Text(
+                          subtitle,
+                          style: TextStyle(
+                            color: colorScheme.mutedForeground,
+                            fontSize: 14,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                   IconButton(
-                    icon: Icon(Icons.close, color: colorScheme.mutedForeground, size: 20),
+                    icon: Icon(
+                      Icons.close,
+                      color: colorScheme.mutedForeground,
+                      size: 20,
+                    ),
                     onPressed: () => context.pop(),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
-                    splashRadius: 24,
                   ),
                 ],
               ),
@@ -75,7 +85,7 @@ class _BaseDialog extends StatelessWidget {
 }
 
 // ============================================================================
-// 1. ADD PRODUCT DIALOG
+// 1. ADD PRODUCT DIALOG (Updated for Package System)
 // ============================================================================
 class AddProductDialog extends HookConsumerWidget {
   const AddProductDialog({super.key});
@@ -83,151 +93,282 @@ class AddProductDialog extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final nameCtrl = useTextEditingController();
-    final unitCtrl = useTextEditingController();
-    final costCtrl = useTextEditingController();
-    final priceCtrl = useTextEditingController();
+    final packageTypeCtrl = useTextEditingController(text: 'carton');
+    final itemsPerPackageCtrl = useTextEditingController(text: '1');
+
+    final costPricePkgCtrl = useTextEditingController();
+    final sellPricePkgCtrl = useTextEditingController();
+    final costPriceItemCtrl = useTextEditingController();
+    final sellPriceItemCtrl = useTextEditingController();
+
     final thresholdCtrl = useTextEditingController(text: '5');
     final isLoading = useState(false);
 
     void submit() async {
-      if (nameCtrl.text.isEmpty || priceCtrl.text.isEmpty) {
-        ShadToaster.of(context).show(const ShadToast.destructive(description: Text('Please fill all required fields.')));
+      if (nameCtrl.text.isEmpty || sellPriceItemCtrl.text.isEmpty) {
+        ShadToaster.of(context).show(
+          const ShadToast.destructive(
+            description: Text('Please fill all required fields.'),
+          ),
+        );
+        return;
+      }
+
+      final storeId = ref.read(currentStoreIdProvider);
+      if (storeId == null) {
+        ShadToaster.of(context).show(
+          const ShadToast.destructive(
+            description: Text(
+              'Fatal: No store found for this account. Please recreate your account.',
+            ),
+          ),
+        );
         return;
       }
 
       isLoading.value = true;
       try {
         final product = ProductModel(
+          storeId: storeId,
           name: nameCtrl.text.trim(),
-          unit: unitCtrl.text.trim().isEmpty ? 'piece' : unitCtrl.text.trim(),
-          costPrice: double.tryParse(costCtrl.text)?.toInt() ?? 0,
-          sellingPrice: double.tryParse(priceCtrl.text)?.toInt() ?? 0,
-          currentQty: 0.0,
-          lowStockThreshold: double.tryParse(thresholdCtrl.text) ?? 5.0,
-          isActive: 1,
-          createdAt: DateTime.now().toIso8601String(),
-          updatedAt: DateTime.now().toIso8601String(),
+          packageType: packageTypeCtrl.text.trim(),
+          itemsPerPackage: int.tryParse(itemsPerPackageCtrl.text) ?? 1,
+          costPricePerPackage: int.tryParse(costPricePkgCtrl.text) ?? 0,
+          sellingPricePerPackage: int.tryParse(sellPricePkgCtrl.text) ?? 0,
+          costPricePerItem: int.tryParse(costPriceItemCtrl.text) ?? 0,
+          sellingPricePerItem: int.tryParse(sellPriceItemCtrl.text) ?? 0,
+          currentTotalItems: 0,
+          lowStockThresholdItems: int.tryParse(thresholdCtrl.text) ?? 5,
         );
 
         await ref.read(productRepositoryProvider).createProduct(product);
-        ref.invalidate(productsFutureProvider);
-        
+
         if (context.mounted) {
           context.pop();
-          ShadToaster.of(context).show(const ShadToast(description: Text('New product added to catalog')));
+          ShadToaster.of(context).show(
+            const ShadToast(description: Text('New product added to catalog')),
+          );
         }
-      } catch (e) {
+      } catch (e, st) {
+        debugPrint('AddProduct Error: $e\n$st');
         if (context.mounted) {
-          ShadToaster.of(context).show(ShadToast.destructive(description: Text('Error: $e')));
+          ShadToaster.of(
+            context,
+          ).show(ShadToast.destructive(description: Text('Error: $e')));
         }
       } finally {
-        isLoading.value = false;
+        if (context.mounted) {
+          isLoading.value = false;
+        }
       }
     }
 
     return _BaseDialog(
       title: 'Create New Product',
-      subtitle: 'Add a new item to your catalog.',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('Product Name', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          ShadInput(controller: nameCtrl, placeholder: const Text('e.g. Indomie 70g')),
-          const SizedBox(height: 16),
-          
-          const Text('Unit (e.g. piece, carton)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          ShadInput(controller: unitCtrl, placeholder: const Text('piece')),
-          const SizedBox(height: 16),
-
-          Row(
+      subtitle: 'Define packages and single items.',
+      child: Flexible(
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Cost Price', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                    const SizedBox(height: 8),
-                    ShadInput(controller: costCtrl, placeholder: const Text('₦0'), keyboardType: TextInputType.number),
-                  ],
+              const Text(
+                'Product Name',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: 8),
+              ShadInput(
+                controller: nameCtrl,
+                placeholder: const Text('e.g. Indomie'),
+              ),
+              const SizedBox(height: 16),
+
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Package Type',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ShadInput(
+                          controller: packageTypeCtrl,
+                          placeholder: const Text('e.g. carton'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Items per Package',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ShadInput(
+                          controller: itemsPerPackageCtrl,
+                          keyboardType: TextInputType.number,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              const Text(
+                'PACKAGE PRICING (Bulk)',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.blue,
                 ),
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Selling Price', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                    const SizedBox(height: 8),
-                    ShadInput(controller: priceCtrl, placeholder: const Text('₦0'), keyboardType: TextInputType.number),
-                  ],
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: ShadInput(
+                      controller: costPricePkgCtrl,
+                      placeholder: const Text('Cost ₦'),
+                      keyboardType: TextInputType.number,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: ShadInput(
+                      controller: sellPricePkgCtrl,
+                      placeholder: const Text('Sell ₦'),
+                      keyboardType: TextInputType.number,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              const Text(
+                'ITEM PRICING (Loose)',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.blue,
                 ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: ShadInput(
+                      controller: costPriceItemCtrl,
+                      placeholder: const Text('Cost ₦'),
+                      keyboardType: TextInputType.number,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: ShadInput(
+                      controller: sellPriceItemCtrl,
+                      placeholder: const Text('Sell ₦'),
+                      keyboardType: TextInputType.number,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+
+              ShadButton(
+                width: double.infinity,
+                onPressed: isLoading.value ? null : submit,
+                child: isLoading.value
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Save Product'),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-
-          const Text('Low Stock Threshold', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          ShadInput(controller: thresholdCtrl, keyboardType: TextInputType.number),
-          const SizedBox(height: 24),
-
-          ShadButton(
-            width: double.infinity,
-            onPressed: isLoading.value ? null : submit,
-            child: isLoading.value ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Save Product'),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
 // ============================================================================
-// 2. ADD STOCK DIALOG
+// 2. ADD STOCK DIALOG (Delegated to Triggers)
 // ============================================================================
 class AddStockDialog extends HookConsumerWidget {
   const AddStockDialog({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final productsAsync = ref.watch(productsFutureProvider);
+    final productsAsync = ref.watch(productsStreamProvider);
     final products = productsAsync.value ?? [];
-    final selectedProduct = useState<ProductModel?>(null); 
-    final qtyCtrl = useTextEditingController(text: '1');
-    final costCtrl = useTextEditingController();
+    final selectedProduct = useState<ProductModel?>(null);
+
+    final packagesCtrl = useTextEditingController(text: '0');
+    final looseItemsCtrl = useTextEditingController(text: '0');
+    final costPerPackageCtrl = useTextEditingController();
+    final costPerItemCtrl = useTextEditingController();
+    final notesCtrl = useTextEditingController();
+    final showNotes = useState(false);
     final isLoading = useState(false);
 
-    final user = ref.watch(authProvider).user;
-    final isOwner = user?.role.toLowerCase() == 'owner';
+    final user = ref.watch(authStateProvider).value;
+    final storeId = ref.watch(currentStoreIdProvider);
 
     void submit() async {
-      if (selectedProduct.value == null || (isOwner && costCtrl.text.isEmpty)) {
-        ShadToaster.of(context).show(const ShadToast.destructive(description: Text('Select a product and ensure all fields are filled.')));
+      if (selectedProduct.value == null) {
+        ShadToaster.of(context).show(
+          const ShadToast.destructive(
+            description: Text('Select a product first.'),
+          ),
+        );
         return;
       }
-      
+      if (storeId == null) return;
+
       isLoading.value = true;
       try {
         final p = selectedProduct.value!;
-        final qtyToAdd = double.tryParse(qtyCtrl.text) ?? 1.0;
-        final updatedP = p.copyWith(
-          currentQty: p.currentQty + qtyToAdd,
-          updatedAt: DateTime.now().toIso8601String(),
+        final inventoryUseCases = ref.read(inventoryUseCasesProvider);
+
+        await inventoryUseCases.addStock(
+          storeId: storeId,
+          productId: p.id!,
+          packages: int.tryParse(packagesCtrl.text) ?? 0,
+          looseItems: int.tryParse(looseItemsCtrl.text) ?? 0,
+          costPerPackage:
+              int.tryParse(costPerPackageCtrl.text) ?? p.costPricePerPackage,
+          costPerItem: int.tryParse(costPerItemCtrl.text) ?? p.costPricePerItem,
+          recordedBy: user?.id ?? '',
+          notes: showNotes.value ? notesCtrl.text : null,
         );
-        
-        await ref.read(productRepositoryProvider).updateProduct(updatedP);
-        ref.invalidate(productsFutureProvider);
-        
+
         if (context.mounted) {
           context.pop();
-          ShadToaster.of(context).show(const ShadToast(description: Text('Inventory stock updated')));
+          ShadToaster.of(
+            context,
+          ).show(const ShadToast(description: Text('Inventory stock updated')));
         }
       } catch (e) {
-         if (context.mounted) {
-           ShadToaster.of(context).show(ShadToast.destructive(description: Text('Error: $e')));
-         }
+        if (context.mounted) {
+          ShadToaster.of(
+            context,
+          ).show(ShadToast.destructive(description: Text('Error: $e')));
+        }
       } finally {
         isLoading.value = false;
       }
@@ -239,326 +380,42 @@ class AddStockDialog extends HookConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Select Product', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+          const Text(
+            'Select Product',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+          ),
           const SizedBox(height: 8),
           ShadSelect<ProductModel>(
             placeholder: const Text('Choose an item...'),
             initialValue: selectedProduct.value,
             onChanged: (val) => selectedProduct.value = val,
-            options: products.map((p) => ShadOption(value: p, child: Text(p.name))).toList(),
-            selectedOptionBuilder: (context, value) => Text(value?.name ?? '', style: const TextStyle(fontWeight: FontWeight.w500)),
+            options: products
+                .map((p) => ShadOption(value: p, child: Text(p.name)))
+                .toList(),
+            selectedOptionBuilder: (context, value) => Text(
+              value.name,
+              style: const TextStyle(fontWeight: FontWeight.w500),
+            ),
           ),
           const SizedBox(height: 16),
-
           Row(
             children: [
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Quantity', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                    const SizedBox(height: 8),
-                    ShadInput(controller: qtyCtrl, keyboardType: TextInputType.number),
-                  ],
-                ),
-              ),
-              if (isOwner) ...[
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Unit Cost (₦)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                      const SizedBox(height: 8),
-                      ShadInput(controller: costCtrl, placeholder: const Text('0.00'), keyboardType: TextInputType.number),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          ShadButton(
-            width: double.infinity,
-            onPressed: isLoading.value ? null : submit,
-            child: isLoading.value ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Update Stock'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// 3. SALE DETAILS DIALOG
-// ============================================================================
-class SaleDetailsDialog extends HookConsumerWidget {
-  final String saleId;
-  final String time;
-  final double totalAmount;
-  final List<Map<String, dynamic>> lineItems; 
-
-  const SaleDetailsDialog({
-    super.key,
-    required this.saleId,
-    required this.time,
-    required this.totalAmount,
-    required this.lineItems,
-  });
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final colorScheme = ShadTheme.of(context).colorScheme;
-
-    return _BaseDialog(
-      title: 'Sale $saleId Details',
-      subtitle: 'Recorded at $time',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            constraints: const BoxConstraints(maxHeight: 200),
-            decoration: BoxDecoration(
-              border: Border.symmetric(horizontal: BorderSide(color: colorScheme.border)),
-            ),
-            child: ListView.separated(
-              shrinkWrap: true,
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              itemCount: lineItems.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
-                final item = lineItems[index];
-                return Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(item['name'], style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                        Text('${item['qty']} x ₦${item['price']}', style: TextStyle(fontSize: 12, color: colorScheme.mutedForeground)),
-                      ],
+                    const Text(
+                      'Packages',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
-                    Text('₦${item['qty'] * item['price']}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                  ],
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('Total Paid', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              Text('₦${totalAmount.toStringAsFixed(0)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            ],
-          ),
-          const SizedBox(height: 24),
-          ShadButton.outline(
-            width: double.infinity,
-            onPressed: () => context.pop(),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// 4. ADD ATTENDANT DIALOG
-// ============================================================================
-class AddAttendantDialog extends HookConsumerWidget {
-  const AddAttendantDialog({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final colorScheme = ShadTheme.of(context).colorScheme;
-    
-    final nameCtrl = useTextEditingController();
-    final pinCtrl = useTextEditingController();
-    final confirmCtrl = useTextEditingController();
-    
-    final recoveryCode = useState<String?>(null);
-    final isLoading = useState(false);
-
-    void submit() async {
-      if (pinCtrl.text != confirmCtrl.text || pinCtrl.text.length < 4) {
-        ShadToaster.of(context).show(const ShadToast.destructive(description: Text('Invalid PIN or mismatch.')));
-        return;
-      }
-      isLoading.value = true;
-      
-      // Simulate account creation returning a generated code
-      await Future.delayed(const Duration(seconds: 1));
-      recoveryCode.value = "K9P2-X7M1"; // Mocked code
-      
-      isLoading.value = false;
-    }
-
-    // Success State - Show Recovery Code
-    if (recoveryCode.value != null) {
-      return Dialog(
-        backgroundColor: colorScheme.background,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        child: Padding(
-          padding: const EdgeInsets.all(32.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 56, height: 56,
-                decoration: BoxDecoration(color: Colors.amber.withOpacity(0.15), shape: BoxShape.circle),
-                child: const Icon(Icons.vpn_key_rounded, color: Colors.amber, size: 28),
-              ),
-              const SizedBox(height: 16),
-              const Text('Attendant Created', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Text(
-                'Give this recovery code to the attendant. They will need it if they forget their PIN.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: colorScheme.mutedForeground, fontSize: 13),
-              ),
-              const SizedBox(height: 24),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                decoration: BoxDecoration(color: colorScheme.muted, borderRadius: BorderRadius.circular(8)),
-                child: Text(
-                  recoveryCode.value!,
-                  style: const TextStyle(fontSize: 28, fontFamily: 'monospace', fontWeight: FontWeight.bold, letterSpacing: 3),
-                ),
-              ),
-              const SizedBox(height: 32),
-              ShadButton(
-                width: double.infinity,
-                onPressed: () => context.pop(),
-                child: const Text('Done'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    // Default Form State
-    return _BaseDialog(
-      title: 'Add Attendant',
-      subtitle: 'Create a restricted sub-account.',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('Attendant Name', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          ShadInput(controller: nameCtrl, placeholder: const Text('e.g. John Doe')),
-          const SizedBox(height: 16),
-
-          const Text('Create 4-Digit PIN', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          ShadInput(controller: pinCtrl, placeholder: const Text('••••'), obscureText: true, keyboardType: TextInputType.number, maxLength: 4),
-          const SizedBox(height: 16),
-
-          const Text('Confirm PIN', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          ShadInput(controller: confirmCtrl, placeholder: const Text('••••'), obscureText: true, keyboardType: TextInputType.number, maxLength: 4),
-          const SizedBox(height: 24),
-
-          ShadButton(
-            width: double.infinity,
-            onPressed: isLoading.value ? null : submit,
-            child: isLoading.value ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Create Account'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// 5. RESET PIN DIALOG
-// ============================================================================
-class ResetPinDialog extends HookConsumerWidget {
-  const ResetPinDialog({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final selectedUser = useState<UserModel?>(null);
-    final codeCtrl = useTextEditingController();
-    final newPinCtrl = useTextEditingController();
-    final confirmCtrl = useTextEditingController();
-    final isLoading = useState(false);
-
-    // Fetch active users from DB
-    final usersMemo = useMemoized(() => ref.read(userRepositoryProvider).getActiveUsers());
-    final usersFuture = useFuture(usersMemo);
-
-    void submit() async {
-      if (selectedUser.value == null) {
-        ShadToaster.of(context).show(const ShadToast.destructive(description: Text('Select a user first.')));
-        return;
-      }
-      if (newPinCtrl.text.length != 4 || newPinCtrl.text != confirmCtrl.text || codeCtrl.text.isEmpty) {
-        ShadToaster.of(context).show(const ShadToast.destructive(description: Text('Invalid code or PIN mismatch.')));
-        return;
-      }
-      
-      isLoading.value = true;
-      
-      final authUseCases = ref.read(authUseCasesProvider);
-      final success = await authUseCases.resetPinWithRecoveryCode(
-        selectedUser.value!.id!,
-        codeCtrl.text.trim().toUpperCase(),
-        newPinCtrl.text,
-      );
-      
-      isLoading.value = false;
-
-      if (success) {
-        if (context.mounted) {
-          context.pop();
-          ShadToaster.of(context).show(const ShadToast(description: Text('PIN successfully reset!')));
-        }
-      } else {
-        if (context.mounted) {
-          ShadToaster.of(context).show(const ShadToast.destructive(description: Text('Invalid Recovery Code.')));
-        }
-      }
-    }
-
-    return _BaseDialog(
-      title: 'Reset PIN',
-      subtitle: 'Use your recovery code to reset a PIN.',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('Select Account', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          if (usersFuture.connectionState == ConnectionState.waiting)
-            const Center(child: CircularProgressIndicator())
-          else if (usersFuture.hasData)
-            ShadSelect<UserModel>(
-              placeholder: const Text('Select User'),
-              initialValue: selectedUser.value,
-              onChanged: (val) => selectedUser.value = val,
-              options: usersFuture.data!.map((u) => ShadOption(value: u, child: Text('${u.name} (${u.role.toUpperCase()})'))).toList(),
-              selectedOptionBuilder: (context, value) => Text('${value.name} (${value.role.toUpperCase()})', style: const TextStyle(fontWeight: FontWeight.w500)),
-            ),
-          const SizedBox(height: 16),
-
-          const Text('Recovery Code', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          ShadInput(controller: codeCtrl, placeholder: const Text('XXXX-XXXX')),
-          const SizedBox(height: 16),
-
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('New PIN', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
                     const SizedBox(height: 8),
-                    ShadInput(controller: newPinCtrl, placeholder: const Text('••••'), obscureText: true, keyboardType: TextInputType.number, maxLength: 4),
+                    ShadInput(
+                      controller: packagesCtrl,
+                      keyboardType: TextInputType.number,
+                    ),
                   ],
                 ),
               ),
@@ -567,68 +424,101 @@ class ResetPinDialog extends HookConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Confirm', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                    const Text(
+                      'Cost/Package',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
                     const SizedBox(height: 8),
-                    ShadInput(controller: confirmCtrl, placeholder: const Text('••••'), obscureText: true, keyboardType: TextInputType.number, maxLength: 4),
+                    ShadInput(
+                      controller: costPerPackageCtrl,
+                      placeholder: const Text('₦0'),
+                      keyboardType: TextInputType.number,
+                    ),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 24),
-
-          ShadButton(
-            width: double.infinity,
-            onPressed: isLoading.value ? null : submit,
-            child: isLoading.value ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Reset PIN'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// 6. ALERT THRESHOLDS DIALOG
-// ============================================================================
-class AlertThresholdsDialog extends HookConsumerWidget {
-  const AlertThresholdsDialog({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final qtyCtrl = useTextEditingController(text: '5');
-    final expiryCtrl = useTextEditingController(text: '30');
-    final isLoading = useState(false);
-
-    void submit() async {
-      isLoading.value = true;
-      await Future.delayed(const Duration(milliseconds: 500));
-      if (context.mounted) {
-        context.pop();
-        ShadToaster.of(context).show(const ShadToast(description: Text('Threshold preferences saved')));
-      }
-    }
-
-    return _BaseDialog(
-      title: 'Alert Thresholds',
-      subtitle: 'Set when the system should warn you.',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('Global Minimum Quantity', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          ShadInput(controller: qtyCtrl, keyboardType: TextInputType.number),
           const SizedBox(height: 16),
-
-          const Text('Expiry Warning (Days)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          ShadInput(controller: expiryCtrl, keyboardType: TextInputType.number),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Loose Items',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ShadInput(
+                      controller: looseItemsCtrl,
+                      keyboardType: TextInputType.number,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Cost/Item',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ShadInput(
+                      controller: costPerItemCtrl,
+                      placeholder: const Text('₦0'),
+                      keyboardType: TextInputType.number,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              const Text(
+                'Add Notes?',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+              ),
+              const Spacer(),
+              ShadSwitch(
+                value: showNotes.value,
+                onChanged: (v) => showNotes.value = v,
+              ),
+            ],
+          ),
+          if (showNotes.value) ...[
+            const SizedBox(height: 8),
+            ShadInput(
+              controller: notesCtrl,
+              placeholder: const Text('Enter notes here...'),
+            ),
+          ],
           const SizedBox(height: 24),
-
           ShadButton(
             width: double.infinity,
             onPressed: isLoading.value ? null : submit,
-            child: isLoading.value ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Save Preferences'),
+            child: isLoading.value
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Update Stock'),
           ),
         ],
       ),
@@ -637,186 +527,430 @@ class AlertThresholdsDialog extends HookConsumerWidget {
 }
 
 // ============================================================================
-// 7. RESET APP DIALOG
+// 7. SALE DETAILS DIALOG
 // ============================================================================
-class ResetAppDialog extends HookConsumerWidget {
-  const ResetAppDialog({super.key});
+class SaleDetailsDialog extends HookConsumerWidget {
+  final int saleId;
+  final String time;
+  final double totalAmount;
+  final List<Map<String, dynamic>> lineItems;
+  final String? notes;
+  final int isVoided;
+
+  const SaleDetailsDialog({
+    super.key,
+    required this.saleId,
+    required this.time,
+    required this.totalAmount,
+    required this.lineItems,
+    this.notes,
+    this.isVoided = 0,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = ShadTheme.of(context).colorScheme;
-    final textTheme = ShadTheme.of(context).textTheme;
 
-    // Step 1: Initial warning. Step 2: Typing confirmation. Step 3: PIN Verification.
-    final step = useState(1);
-    final confirmController = useTextEditingController();
-    final pinController = useTextEditingController();
-    final isConfirming = useValueListenable(confirmController);
-    final isPinning = useValueListenable(pinController);
-    final isLoading = useState(false);
-    final errorMessage = useState<String?>(null);
+    void handleVoid() async {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Confirm Void'),
+          content: const Text(
+            'Voiding creates a compensating entry. This cannot be undone.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text(
+                'Void Sale',
+                style: TextStyle(color: Colors.red),
+              ),
+            ),
+          ],
+        ),
+      );
 
-    final canProceedStep2 = isConfirming.text.trim().toUpperCase() == 'WIPE';
-    final canProceedStep3 = isPinning.text.length == 4;
-    final user = ref.read(authProvider).user;
-
-    String getTitle() {
-      if (step.value == 1) return 'Wipe All App Data?';
-      if (step.value == 2) return 'Final Confirmation';
-      return 'Security Verification';
+      if (confirm == true) {
+        try {
+          final storeId = ref.read(currentStoreIdProvider);
+          final user = ref.read(authStateProvider).value;
+          if (storeId != null && user != null) {
+            await ref
+                .read(salesRepositoryProvider)
+                .voidSale(saleId, storeId, user.id);
+            if (context.mounted) {
+              Navigator.pop(context); // close details dialog
+              ShadToaster.of(
+                context,
+              ).show(const ShadToast(description: Text('Sale voided')));
+            }
+          }
+        } catch (e) {
+          if (context.mounted) {
+            ShadToaster.of(context).show(
+              ShadToast.destructive(description: Text('Failed to void: $e')),
+            );
+          }
+        }
+      }
     }
 
-    return Dialog(
-      backgroundColor: colorScheme.background,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Container(
-        width: 400,
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  step.value == 3 ? Icons.lock_outline_rounded : Icons.warning_amber_rounded, 
-                  color: step.value == 3 ? colorScheme.foreground : colorScheme.destructive, 
-                  size: 28,
+    return _BaseDialog(
+      title: 'Sale #$saleId Details',
+      subtitle: 'Recorded at $time',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colorScheme.muted,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              children: lineItems.map((item) {
+                final qty = item['qty'] as num;
+                final name = item['name'] as String;
+                final price = item['price'] as num;
+                final total = qty * price;
+
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8.0),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '${qty}x',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(name, style: const TextStyle(fontSize: 14)),
+                        ],
+                      ),
+                      Text(
+                        '₦${total.toStringAsFixed(0)}',
+                        style: const TextStyle(fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Total Paid',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              Text(
+                '₦${totalAmount.toStringAsFixed(0)}',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
                 ),
-                const SizedBox(width: 12),
-                Text(
-                  getTitle(),
-                  style: textTheme.h4.copyWith(fontSize: 18),
+              ),
+            ],
+          ),
+          if (notes != null && notes!.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Text(
+              'Notes',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              notes!,
+              style: TextStyle(
+                fontSize: 14,
+                color: colorScheme.mutedForeground,
+              ),
+            ),
+          ],
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              Expanded(
+                child: ShadButton.outline(
+                  onPressed: () => context.pop(),
+                  child: const Text('Close'),
+                ),
+              ),
+              if (isVoided == 0) ...[
+                const SizedBox(width: 16),
+                Expanded(
+                  child: ShadButton.destructive(
+                    onPressed: handleVoid,
+                    child: const Text('Void Sale'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// 8. RESTOCK DETAILS DIALOG
+// ============================================================================
+class RestockDetailsDialog extends HookConsumerWidget {
+  final int entryId;
+  final String productName;
+  final String type;
+  final int quantityAdded;
+  final String time;
+  final String? notes;
+  final int isVoided;
+
+  const RestockDetailsDialog({
+    super.key,
+    required this.entryId,
+    required this.productName,
+    required this.type,
+    required this.quantityAdded,
+    required this.time,
+    this.notes,
+    this.isVoided = 0,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = ShadTheme.of(context).colorScheme;
+
+    void handleVoid() async {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Confirm Void'),
+          content: const Text(
+            'Voiding creates a compensating entry. This cannot be undone.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Void'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirm == true && context.mounted) {
+        try {
+          // Implement voiding logic if needed in the future,
+          // for now just close as requested by unified view
+          // The history screen handles the void API call for sales currently,
+          // but for restocks, we'll return the bool so caller handles it
+          Navigator.pop(context, true);
+        } catch (e) {
+          if (context.mounted) {
+            ShadToaster.of(context).show(
+              ShadToast.destructive(description: Text('Error: $e')),
+            );
+          }
+        }
+      }
+    }
+
+    return _BaseDialog(
+      title: 'Restock #$entryId Details',
+      subtitle: 'Recorded at $time',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colorScheme.muted,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Product', style: TextStyle(fontWeight: FontWeight.w500)),
+                    Text(productName),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Entry Type', style: TextStyle(fontWeight: FontWeight.w500)),
+                    Text(type.toUpperCase()),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Qty Added', style: TextStyle(fontWeight: FontWeight.w500)),
+                    Text(
+                      '+$quantityAdded',
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green),
+                    ),
+                  ],
                 ),
               ],
             ),
+          ),
+          if (notes != null && notes!.isNotEmpty) ...[
             const SizedBox(height: 16),
-            
-            if (step.value == 1) ...[
-              Text(
-                'This action is completely destructive. It will delete all your products, sales history, users, and stock records. You will be logged out and returned to the onboarding screen.',
-                style: TextStyle(color: colorScheme.mutedForeground, fontSize: 14, height: 1.5),
+            const Text(
+              'Notes',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              notes!,
+              style: TextStyle(
+                fontSize: 14,
+                color: colorScheme.mutedForeground,
               ),
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  ShadButton.outline(
-                    child: const Text('Cancel'),
-                    onPressed: () => context.pop(),
+            ),
+          ],
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              Expanded(
+                child: ShadButton.outline(
+                  onPressed: () => context.pop(),
+                  child: const Text('Close'),
+                ),
+              ),
+              if (isVoided == 0) ...[
+                const SizedBox(width: 16),
+                Expanded(
+                  child: ShadButton.destructive(
+                    onPressed: handleVoid,
+                    child: const Text('Void Restock'),
                   ),
-                  const SizedBox(width: 12),
-                  ShadButton.destructive(
-                    child: const Text('Yes, Proceed'),
-                    onPressed: () => step.value = 2,
-                  ),
-                ],
-              ),
-            ] else if (step.value == 2) ...[
-              Text(
-                'To verify that you absolutely want to wipe this device, type WIPE below.',
-                style: TextStyle(color: colorScheme.mutedForeground, fontSize: 14, height: 1.5),
-              ),
-              const SizedBox(height: 16),
-              ShadInput(
-                controller: confirmController,
-                placeholder: const Text('WIPE'),
-                autofocus: true,
-              ),
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  ShadButton.outline(
-                    child: const Text('Cancel'),
-                    onPressed: () => context.pop(),
-                  ),
-                  const SizedBox(width: 12),
-                  ShadButton.destructive(
-                    enabled: canProceedStep2,
-                    child: const Text('Next'),
-                    onPressed: () => step.value = 3,
-                  ),
-                ],
-              ),
-            ] else ...[
-              Text(
-                'Enter your 4-digit PIN to authorize this action.',
-                style: TextStyle(color: colorScheme.mutedForeground, fontSize: 14, height: 1.5),
-              ),
-              const SizedBox(height: 16),
-              ShadInput(
-                controller: pinController,
-                placeholder: const Text('••••'),
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                maxLength: 4,
-                autofocus: true,
-              ),
-              if (errorMessage.value != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  errorMessage.value!,
-                  style: TextStyle(color: colorScheme.destructive, fontSize: 12),
                 ),
               ],
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  ShadButton.outline(
-                    child: const Text('Cancel'),
-                    onPressed: () => context.pop(),
-                  ),
-                  const SizedBox(width: 12),
-                  ShadButton.destructive(
-                    enabled: canProceedStep3 && !isLoading.value,
-                    child: isLoading.value 
-                      ? const SizedBox(
-                          width: 16, height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Text('Delete Everything'),
-                    onPressed: () async {
-                      if (user == null || user.id == null) return;
-                      
-                      isLoading.value = true;
-                      errorMessage.value = null;
-                      
-                      // Authenticate user's PIN
-                      final authUser = await ref.read(userRepositoryProvider).authenticate(user.id!, pinController.text);
-                      
-                      if (authUser == null) {
-                        isLoading.value = false;
-                        errorMessage.value = 'Incorrect PIN.';
-                        return;
-                      }
-                      
-                      // Clear SQLite Database
-                      await DatabaseHelper().clearAllData();
-                      
-                      // Clear SharedPreferences
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.clear();
-                      
-                      ref.read(authProvider.notifier).logout();
-
-                      if (context.mounted) {
-                        ShadToaster.of(context).show(
-                          const ShadToast.destructive(description: Text('App data wiped.')),
-                        );
-                        context.go(RouteConstants.onboarding);
-                      }
-                    },
-                  ),
-                ],
-              ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// 9. EDIT PRODUCT DIALOG
+// ============================================================================
+class EditProductDialog extends HookConsumerWidget {
+  final ProductModel product;
+
+  const EditProductDialog({super.key, required this.product});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final formKey = useMemoized(() => GlobalKey<FormState>());
+    final isSaving = useState(false);
+
+    // Initial values
+    final sellPkgCtrl = useTextEditingController(text: product.sellingPricePerPackage.toString());
+    final sellItemCtrl = useTextEditingController(text: product.sellingPricePerItem.toString());
+
+    Future<void> submit() async {
+      if (!formKey.currentState!.validate()) return;
+      isSaving.value = true;
+
+      try {
+        final updatedProduct = product.copyWith(
+          sellingPricePerPackage: int.parse(sellPkgCtrl.text),
+          sellingPricePerItem: int.parse(sellItemCtrl.text),
+        );
+
+        await ref.read(productRepositoryProvider).updateProduct(updatedProduct);
+
+        if (context.mounted) {
+          ShadToaster.of(context).show(
+            const ShadToast(description: Text('Prices updated successfully')),
+          );
+          Navigator.pop(context);
+        }
+      } catch (e) {
+        if (context.mounted) {
+          ShadToaster.of(context).show(
+            ShadToast.destructive(description: Text('Failed to update: $e')),
+          );
+        }
+      } finally {
+        isSaving.value = false;
+      }
+    }
+
+    return _BaseDialog(
+      title: 'Edit Pricing',
+      subtitle: product.name,
+      child: Form(
+        key: formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Selling Price / Package (₦)',
+              style: TextStyle(fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 8),
+            ShadInputFormField(
+              controller: sellPkgCtrl,
+              keyboardType: TextInputType.number,
+              validator: (v) => v.isEmpty ? 'Required' : null,
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Selling Price / Item (₦)',
+              style: TextStyle(fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 8),
+            ShadInputFormField(
+              controller: sellItemCtrl,
+              keyboardType: TextInputType.number,
+              validator: (v) => v.isEmpty ? 'Required' : null,
+            ),
+            const SizedBox(height: 24),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                ShadButton.outline(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 16),
+                ShadButton(
+                  onPressed: isSaving.value ? null : submit,
+                  child: isSaving.value
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Save Prices'),
+                ),
+              ],
+            ),
           ],
         ),
       ),
     );
   }
 }
-

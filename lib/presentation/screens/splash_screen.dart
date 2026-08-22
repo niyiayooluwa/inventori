@@ -14,17 +14,11 @@ class SplashScreen extends HookConsumerWidget {
     )..repeat(reverse: true);
 
     final scaleAnimation = Tween<double>(begin: 1.0, end: 0.95).animate(
-      CurvedAnimation(
-        parent: animationController,
-        curve: Curves.easeInOut,
-      ),
+      CurvedAnimation(parent: animationController, curve: Curves.easeInOut),
     );
 
     final opacityAnimation = Tween<double>(begin: 1.0, end: 0.8).animate(
-      CurvedAnimation(
-        parent: animationController,
-        curve: Curves.easeInOut,
-      ),
+      CurvedAnimation(parent: animationController, curve: Curves.easeInOut),
     );
 
     final colorScheme = ShadTheme.of(context).colorScheme;
@@ -40,10 +34,7 @@ class SplashScreen extends HookConsumerWidget {
               builder: (context, child) {
                 return Transform.scale(
                   scale: scaleAnimation.value,
-                  child: Opacity(
-                    opacity: opacityAnimation.value,
-                    child: child,
-                  ),
+                  child: Opacity(opacity: opacityAnimation.value, child: child),
                 );
               },
               child: Column(
@@ -58,7 +49,7 @@ class SplashScreen extends HookConsumerWidget {
                       borderRadius: BorderRadius.circular(24),
                       boxShadow: [
                         BoxShadow(
-                          color: colorScheme.foreground.withOpacity(0.1),
+                          color: colorScheme.foreground.withValues(alpha: 0.1),
                           blurRadius: 24,
                           spreadRadius: 8,
                         ),
@@ -73,7 +64,7 @@ class SplashScreen extends HookConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: 24),
-                  
+
                   // App Title
                   Text(
                     'Inventori',
@@ -85,7 +76,7 @@ class SplashScreen extends HookConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  
+
                   // Subtitle
                   Text(
                     'AUTOMATION',
@@ -100,7 +91,7 @@ class SplashScreen extends HookConsumerWidget {
               ),
             ),
           ),
-          
+
           // Bottom Loading Spinner
           Positioned(
             bottom: 64,
